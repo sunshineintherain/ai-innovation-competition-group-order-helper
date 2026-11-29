@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {seed, tick, transact, view, addGroupDemos} from './board.mjs';
 import {validateCatalog} from './catalog.mjs';
 import {interpret} from './intent.mjs';
-import {initialAgent, adminAgent, changeAgent, parseIntent, testProvider, upgradeAgent} from './agent.mjs';
+import {initialAgent, adminAgent, changeAgent, parseIntent, testProvider, upgradeAgent, generateDemoMerchant} from './agent.mjs';
+import {demoMerchantPrompt} from './demo-merchant-prompt.mjs';
 import {initialBoard, memberView, memberAction, advanceMember, syncMemberCatalog, memberPickup} from './member-board.mjs';
 import {store, fail, credentials, newAccount, publicAccount, administrator, verifyPassword} from './auth.mjs';
 
@@ -135,6 +136,7 @@ const server = http.createServer(async(req,res)=>{
     if (req.method==='GET') {
       if (path==='/api/my-board') return json(200,myBoard(user));
       if (path==='/api/admin') return json(200,adminAgent(state.agent));
+      if (path==='/api/admin/demo-prompt') return json(200,{prompt:demoMerchantPrompt,active:!!state.agent.activeId});
       if (path==='/api/state') return json(200,view(state.legacy));
     }
     if (body) {
@@ -146,6 +148,11 @@ const server = http.createServer(async(req,res)=>{
           return json(200,adminAgent(state.agent));
         }
         case '/api/admin/test': return json(200,await testProvider(state.agent,body.id));
+        case '/api/admin/demo-generate': {
+          const snapshot=myBoard(user);
+          const merchant=await generateDemoMerchant(state.agent,body,snapshot.demoNow,snapshot.merchants);
+          return json(200,{merchant});
+        }
         case '/api/admin/trial':
         case '/api/my-parse':
           return json(200,await parseIntent(state.agent,body,parseSnapshot(user,body),{draft:path==='/api/admin/trial'}));
@@ -159,8 +166,17 @@ const server = http.createServer(async(req,res)=>{
         case '/api/parse': return json(200,await interpret(body,view(state.legacy),process.env.CAMPUS_MODEL));
         case '/api/action': {
           const next = structuredClone(state);
-          next.legacy = transact(next.legacy,body);
-          if (body.type==='catalog') syncMemberCatalog(next.members,validateCatalog(body.raw).merchant);
+          const action=body.type==='catalog-create'?{...body,type:'catalog'}:body;
+          if (body.type==='catalog-create') {
+            const {merchant}=validateCatalog(body.raw);
+            if (!merchant?.demo) fail(400,'生成草稿只能加入演示目录。');
+            const directories=memberView(state.members,user).merchants;
+            if (directories.some(shop=>shop.id===merchant.id || shop.name.toLowerCase()===merchant.name.toLowerCase())) {
+              fail(409,'这个商家已经在目录中。请更换商家 ID 和名称，或重新生成。');
+            }
+          }
+          next.legacy = transact(next.legacy,action);
+          if (action.type==='catalog') syncMemberCatalog(next.members,validateCatalog(action.raw).merchant);
           commit(next);
           return json(200,view(state.legacy));
         }
@@ -178,4 +194,3 @@ const timer = setInterval(()=>{
 },15000);
 timer.unref();
 server.listen(Number(process.env.PORT || 4173),'127.0.0.1',()=>console.log('Campus Group Order Assistant: http://127.0.0.1:'+server.address().port));
-

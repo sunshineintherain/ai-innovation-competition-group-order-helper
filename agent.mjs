@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {differentPickupDay, localFields, todayOnly} from './intent.mjs';
 import {builtInPrompt, legacySystem} from './agent-default.mjs';
+import {demoMerchantMessages, validateGeneratedMerchant} from './demo-merchant-prompt.mjs';
 
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const integer = (v,min,max) => Number.isSafeInteger(v) && v >= min && v <= max;
@@ -100,7 +101,7 @@ export function changeAgent(state,action){
   return state;
 }
 
-async function chat(provider,messages){
+async function chat(provider,messages,options={}){
   check(provider.apiKey,'请先填写 API Key。');
   let response;
   try {
@@ -108,7 +109,7 @@ async function chat(provider,messages){
     response=await fetch(endpoint,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(18000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+provider.apiKey},
-      body:JSON.stringify({model:provider.model,messages,stream:false,response_format:{type:'json_object'},max_tokens:1800})
+      body:JSON.stringify({model:provider.model,messages,stream:false,response_format:{type:'json_object'},max_tokens:1800,...options})
     });
     if(response.ok){
       const content=(await response.json())?.choices?.[0]?.message?.content;
@@ -122,6 +123,19 @@ async function chat(provider,messages){
   }
   if(response.status===401||response.status===403) throw Error('接口鉴权失败，请管理员检查 API Key。');
   throw Error('模型服务未返回有效结果，请稍后重试。');
+}
+function activeProvider(state){
+  return state.providers.find(p=>p.id===state.activeId && p.enabled);
+}
+export async function generateDemoMerchant(state,{theme},now,existing){
+  check(theme==null || (typeof theme==='string' && theme.length<=240),'菜单主题最多 240 字。');
+  const provider=activeProvider(state);
+  check(provider,'请先在管理后台将已配置的云端模型设为当前。');
+  const officialDeepSeek=new URL(provider.baseUrl).origin==='https://api.deepseek.com' &&
+    ['deepseek-flash','deepseek-v4-pro'].includes(provider.model);
+  const options={max_tokens:2400,...(officialDeepSeek?{thinking:{type:'disabled'}}:{})};
+  const result=await chat(provider,demoMerchantMessages(theme?.trim() || 'A varied campus lunch menu',now,existing),options);
+  return validateGeneratedMerchant(result.merchant,now,existing);
 }
 export async function testProvider(state,id){
   const reply=await chat(providerById(state,id),[{role:'user',content:'Return this JSON object: {"ok":true}'}]);
@@ -173,7 +187,7 @@ export async function parseIntent(state,{text,merchant},snapshot,{draft=false}={
   const now=shop.demo && snapshot.demoNow ? snapshot.demoNow : snapshot.now;
   const date=snapshot.pickupDate ?? now.slice(0,10);
   const local=localFields(text,snapshot.merchants,now,merchant);
-  const p=state.providers.find(p=>p.id===state.activeId && p.enabled);
+  const p=activeProvider(state);
   let error;
   if(p){
     try {

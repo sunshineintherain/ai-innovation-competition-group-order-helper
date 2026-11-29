@@ -1,6 +1,6 @@
 export function mountAdmin(main,{api,esc,notify,busy,button,option,board,admin,isCurrent}) {
   let state=admin;
-  main.innerHTML=`<div class="page-head"><h1>管理后台</h1></div><div class="admin-grid">
+  main.innerHTML=`<div class="page-head"><h1>管理后台</h1><a class="btn small" href="/demo#catalog">管理和生成演示商家</a></div><div class="admin-grid">
   <section class="panel"><h2>模型接口</h2><p class="statusline" id="active-model"></p>
   <div id="providers"></div><button type="button" id="offline" class="btn small">切换至离线解析</button>
   <form id="provider-form" class="subform stack"><h3 id="provider-title">新增接口</h3>

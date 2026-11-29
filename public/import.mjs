@@ -7,6 +7,7 @@ const el = (tag, text) => {
 const pretty = obj => JSON.stringify(obj, null, 2);
 let draft = '';
 let approvedSource = false;
+let generatedDraft = false;
 
 export function renderImport(container, state, act) {
   container.innerHTML = `
@@ -38,6 +39,16 @@ export function renderImport(container, state, act) {
         @media(max-width:720px){.catalog-import .ci-grid{grid-template-columns:1fr}}
       </style>
       <div class="ci-directory" data-directory></div>
+      <details class="ci-directory" data-generator>
+        <summary>Generate a demo merchant</summary>
+        <p>Draft a fictional menu with the current cloud model, then review it before activation.</p>
+        <label>Menu theme<textarea data-theme rows="2" maxlength="240" placeholder="Example: Malay rice bowls with a group discount"></textarea></label>
+        <button type="button" data-generate>Generate draft</button>
+        <p data-generate-status role="status"></p>
+        <details data-prompt><summary>View generation prompt</summary>
+          <label>Generation prompt<textarea data-prompt-text rows="8" readonly spellcheck="false"></textarea></label>
+        </details>
+      </details>
       <div class="ci-grid">
         <section class="ci-pane">
           <h3>Import a merchant</h3>
@@ -64,6 +75,9 @@ export function renderImport(container, state, act) {
   const activate = get('[data-activate]');
   const approval = get('[data-approval]');
   const check = approval.querySelector('input');
+  const generate = get('[data-generate]');
+  const generationStatus = get('[data-generate-status]');
+  const prompt = get('[data-prompt]');
   let accepted = null;
   let revision = 0;
   source.value = draft;
@@ -78,8 +92,9 @@ export function renderImport(container, state, act) {
     status.textContent = '';
     result.replaceChildren(el('p', 'Check the source to preview each term and its location.'));
   }
-  function setSource(text) {
+  function setSource(text, generated = false) {
     draft = text;
+    generatedDraft = generated;
     source.value = text;
     invalidate();
   }
@@ -151,7 +166,7 @@ export function renderImport(container, state, act) {
           apply.type = 'button';
           apply.onclick = () => {
             for (const {i,key,control} of fixes) if (control.value) raw.offers[i][key] = control.value;
-            setSource(pretty(raw));
+            setSource(pretty(raw),generatedDraft);
             preview();
           };
           result.append(apply);
@@ -192,6 +207,42 @@ export function renderImport(container, state, act) {
     }
   }
   source.oninput = () => { draft = source.value; invalidate(); };
+  prompt.ontoggle = async () => {
+    const field = get('[data-prompt-text]');
+    if (!prompt.open || field.value) return;
+    try {
+      const response = await fetch('/api/admin/demo-prompt', {cache:'no-store'});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      field.value = data.prompt;
+      if (!data.active && !generate.disabled) generationStatus.textContent = 'Select a cloud model in the admin panel before generating.';
+    } catch { generationStatus.textContent = 'The generation prompt could not be loaded. Open it again to retry.'; }
+  };
+  generate.onclick = async () => {
+    const token = revision;
+    generate.disabled = true;
+    generationStatus.textContent = 'Generating a draft…';
+    try {
+      const response = await fetch('/api/admin/demo-generate', {
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({theme:get('[data-theme]').value}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'Generation failed. Please retry.');
+      if (!generate.isConnected) return;
+      if (token !== revision) {
+        generationStatus.textContent = 'The source was edited while the model was responding. Generate again to keep working.';
+        return;
+      }
+      setSource(pretty(data.merchant),true);
+      await preview();
+      if (accepted && generate.isConnected) {
+        generationStatus.textContent = 'Draft ready. Review the preview and select Confirm and activate to publish.';
+        result.scrollIntoView({block:'nearest'});
+      }
+    } catch (err) { generationStatus.textContent = err.message; }
+    finally { generate.disabled = false; }
+  };
   check.onchange = () => { approvedSource = check.checked; activate.disabled = !accepted || !check.checked; };
   get('[data-preview]').onclick = preview;
   get('[data-sample]').onclick = async () => {
@@ -214,7 +265,7 @@ export function renderImport(container, state, act) {
     const raw = accepted;
     activate.disabled = true;
     try {
-      await act('catalog', {raw});
+      await act(generatedDraft?'catalog-create':'catalog', {raw});
       const activeStatus = status.isConnected ? status : document.querySelector('.catalog-import [data-status]');
       if (activeStatus) activeStatus.textContent = 'Catalog activated. Matching has been recalculated.';
     } catch (err) { status.textContent = err.message || 'Activation failed. Check the terms and retry.'; activate.disabled = false; }

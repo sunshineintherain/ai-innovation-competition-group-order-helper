@@ -60,6 +60,8 @@ async function run() {
     [minimumB,{fields:{item:'mushroom-noodles',qty:1,earliest:'12:40',latest:'13:00'},questions:[]}],
   ]);
   const modelInputs=[];
+  const source=JSON.parse(fs.readFileSync(path.join(root,'fixtures/enriched-demos.json'),'utf8'))[1];
+  const generated={...source,id:'browser-demo-kitchen',name:'Browser Demo Kitchen'};
   let malformed = false;
   const mock = http.createServer(async (req,res) => {
     const chunks = [];
@@ -67,7 +69,7 @@ async function run() {
     const {messages} = JSON.parse(Buffer.concat(chunks));
     const input = messages.length === 1 ? null : JSON.parse(messages.at(-1).content);
     if (input) modelInputs.push(input);
-    const reply = input ? answers.get(input.text) : {ok:true};
+    const reply = input ? (input.theme ? {merchant:generated} : answers.get(input.text)) : {ok:true};
     res.writeHead(200, {'Content-Type':'application/json'});
     res.end(JSON.stringify({choices:[{message:{content:malformed || !reply ? '{' : JSON.stringify(reply)}}]}));
   });
@@ -137,6 +139,18 @@ async function run() {
     const a = await session(1280), b = await session(390);
     await authenticate(a,'同学甲',password,true);
     await authenticate(b,'同学乙',password,true);
+    await a.getByText(/目录共有 10 家演示商家/).waitFor();
+    await manager.getByRole('link',{name:'管理和生成演示商家'}).click();
+    await manager.getByText('Generate a demo merchant',{exact:true}).click();
+    await manager.getByText('View generation prompt',{exact:true}).click();
+    await manager.waitForFunction(()=>document.querySelector('[data-prompt-text]').value.includes('4–8 distinct menu items'));
+    await manager.getByLabel('Menu theme').fill('South Indian vegetarian tiffin');
+    await button(manager,'Generate draft').click();
+    await manager.getByText('Ready for confirmation',{exact:true}).waitFor();
+    assert.equal(await a.locator('select[name=merchant] option[value=browser-demo-kitchen]').count(),0);
+    await button(manager,'Confirm and activate').click();
+    await a.getByText(/目录共有 11 家演示商家/).waitFor();
+    assert.equal(await a.locator('select[name=merchant] option[value=browser-demo-kitchen]').count(),1);
     await a.getByLabel('选择餐厅').selectOption('fern-table');
     await a.getByLabel('拼单需求',{exact:true}).fill('明天 12:30 到 12:50 取 1 份姜鸡饭。');
     await button(a,'解析需求').click();

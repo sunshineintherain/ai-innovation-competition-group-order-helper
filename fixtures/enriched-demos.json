@@ -1,0 +1,403 @@
+[
+  {
+    "id": "sambal-senja-corner",
+    "name": "Sambal Senja Corner",
+    "demo": true,
+    "point": "Dewan Mawar Side Counter",
+    "open": "12:00",
+    "close": "15:00",
+    "cutoff": "14:40",
+    "prep": 10,
+    "fee": 400,
+    "minimumSubtotal": 1800,
+    "items": [
+      {
+        "id": "senja-nasi-lemak",
+        "name": "Senja Nasi Lemak",
+        "price": 850
+      },
+      {
+        "id": "sambal-chicken-rice",
+        "name": "Sambal Chicken Rice",
+        "price": 1100
+      },
+      {
+        "id": "rendang-beef-rice",
+        "name": "Rendang Beef Rice",
+        "price": 1350
+      },
+      {
+        "id": "fried-egg-sambal",
+        "name": "Fried Egg with Sambal",
+        "price": 450
+      },
+      {
+        "id": "coconut-pandan-pudding",
+        "name": "Coconut Pandan Pudding",
+        "price": 500
+      },
+      {
+        "id": "iced-lemon-tea",
+        "name": "Iced Lemon Tea",
+        "price": 400
+      }
+    ],
+    "offers": [
+      {
+        "id": "senja-five-off-twenty",
+        "name": "RM5 off RM20",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 2000,
+        "discount": 500,
+        "cap": 500,
+        "eligible": [
+          "senja-nasi-lemak",
+          "sambal-chicken-rice",
+          "rendang-beef-rice"
+        ],
+        "start": "2026-12-01T12:00",
+        "end": "2026-12-01T14:40",
+        "stack": false
+      }
+    ]
+  },
+  {
+    "id": "tiffin-leaf-canteen",
+    "name": "Tiffin Leaf Canteen",
+    "demo": true,
+    "point": "Dewan Melati Side Counter",
+    "open": "12:00",
+    "close": "14:40",
+    "cutoff": "12:20",
+    "prep": 12,
+    "fee": 300,
+    "items": [
+      {
+        "id": "ghee-podi-dosa",
+        "name": "Ghee Podi Dosa",
+        "price": 900
+      },
+      {
+        "id": "mini-idli-board",
+        "name": "Mini Idli Board",
+        "price": 600
+      },
+      {
+        "id": "onion-uttapam",
+        "name": "Onion Uttapam",
+        "price": 850
+      },
+      {
+        "id": "banana-leaf-thali",
+        "name": "Banana Leaf Thali",
+        "price": 1800
+      },
+      {
+        "id": "curd-rice-cup",
+        "name": "Curd Rice Cup",
+        "price": 500
+      },
+      {
+        "id": "rasam-vadai-bowl",
+        "name": "Rasam Vadai Bowl",
+        "price": 700
+      },
+      {
+        "id": "filter-coffee",
+        "name": "Filter Coffee",
+        "price": 400
+      }
+    ],
+    "offers": [
+      {
+        "id": "tiffin-saver-six",
+        "name": "RM6 off RM25",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 2500,
+        "discount": 600,
+        "cap": 600,
+        "eligible": [
+          "ghee-podi-dosa",
+          "mini-idli-board",
+          "onion-uttapam",
+          "banana-leaf-thali",
+          "curd-rice-cup",
+          "rasam-vadai-bowl",
+          "filter-coffee"
+        ],
+        "start": "2026-12-01T12:00",
+        "end": "2026-12-01T14:20",
+        "stack": false
+      }
+    ]
+  },
+  {
+    "id": "ember-wheat-pavilion",
+    "name": "Ember Wheat Pavilion",
+    "demo": true,
+    "point": "Timber Deck Collection Point",
+    "open": "12:10",
+    "close": "15:00",
+    "cutoff": "12:35",
+    "prep": 12,
+    "fee": 400,
+    "items": [
+      {
+        "id": "chili-oil-noodle-bowl",
+        "name": "Chili Oil Noodle Bowl",
+        "price": 1290
+      },
+      {
+        "id": "ginger-scallion-noodles",
+        "name": "Ginger Scallion Noodles",
+        "price": 1190
+      },
+      {
+        "id": "pork-cabbage-dumplings-eight",
+        "name": "Pork and Cabbage Dumplings (8 pcs)",
+        "price": 1490
+      },
+      {
+        "id": "mushroom-chive-dumplings-six",
+        "name": "Mushroom and Chive Dumplings (6 pcs)",
+        "price": 1290
+      },
+      {
+        "id": "sesame-peanut-noodle-salad",
+        "name": "Sesame Peanut Noodle Salad",
+        "price": 1090
+      },
+      {
+        "id": "braised-tofu-noodle-soup",
+        "name": "Braised Tofu Noodle Soup",
+        "price": 1190
+      }
+    ],
+    "offers": [
+      {
+        "id": "pavilion-group-eight",
+        "name": "RM8 off RM35",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 3500,
+        "discount": 800,
+        "cap": 800,
+        "eligible": [
+          "chili-oil-noodle-bowl",
+          "ginger-scallion-noodles",
+          "pork-cabbage-dumplings-eight",
+          "mushroom-chive-dumplings-six",
+          "sesame-peanut-noodle-salad",
+          "braised-tofu-noodle-soup"
+        ],
+        "start": "2026-12-01T12:10",
+        "end": "2026-12-01T13:30",
+        "stack": false
+      }
+    ]
+  },
+  {
+    "id": "crumb-and-crust-corner",
+    "name": "Crumb & Crust Corner",
+    "demo": true,
+    "point": "Bakery Pickup Window",
+    "open": "10:00",
+    "close": "15:00",
+    "cutoff": "14:40",
+    "prep": 10,
+    "fee": 100,
+    "items": [
+      {
+        "id": "savory-breakfast-bun",
+        "name": "Savory Breakfast Bun",
+        "price": 650
+      },
+      {
+        "id": "cheese-sausage-roll",
+        "name": "Cheese Sausage Roll",
+        "price": 750
+      },
+      {
+        "id": "spinach-feta-pastry",
+        "name": "Spinach Feta Pastry",
+        "price": 800
+      },
+      {
+        "id": "egg-cheese-sandwich",
+        "name": "Egg & Cheese Breakfast Sandwich",
+        "price": 900
+      },
+      {
+        "id": "chicken-ham-croissant",
+        "name": "Chicken Ham Croissant",
+        "price": 1050
+      },
+      {
+        "id": "baked-potato-wedges",
+        "name": "Baked Potato Wedges",
+        "price": 500
+      },
+      {
+        "id": "fruit-scone",
+        "name": "Fruit Scone",
+        "price": 450
+      }
+    ],
+    "offers": [
+      {
+        "id": "breakfast-combo-five",
+        "name": "RM5 off Breakfast Combo",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 1500,
+        "discount": 500,
+        "cap": 500,
+        "eligible": [
+          "savory-breakfast-bun",
+          "egg-cheese-sandwich",
+          "chicken-ham-croissant"
+        ],
+        "start": "2026-12-01T10:00",
+        "end": "2026-12-01T14:00",
+        "stack": false
+      }
+    ]
+  },
+  {
+    "id": "pandan-pour-kiosk",
+    "name": "Pandan Pour Kiosk",
+    "demo": true,
+    "point": "Lily Pond Walk-Up Counter",
+    "open": "12:10",
+    "close": "18:00",
+    "cutoff": "17:40",
+    "prep": 10,
+    "fee": 300,
+    "minimumSubtotal": 1200,
+    "items": [
+      {
+        "id": "teh-o-ais-gula-batu",
+        "name": "Iced Tea with Rock Sugar",
+        "price": 450
+      },
+      {
+        "id": "kopi-ais-susu-pekat",
+        "name": "Iced Coffee with Condensed Milk",
+        "price": 600
+      },
+      {
+        "id": "limau-ais-madu",
+        "name": "Iced Lime Honey Drink",
+        "price": 550
+      },
+      {
+        "id": "teh-susu-ais-bunga-telang",
+        "name": "Iced Butterfly Pea Milk Tea",
+        "price": 750
+      },
+      {
+        "id": "air-baris-gula-gula",
+        "name": "Palm Sugar Iced Drink",
+        "price": 500
+      },
+      {
+        "id": "mangga-pandan-fizz",
+        "name": "Mango Pandan Fizz",
+        "price": 850
+      }
+    ],
+    "offers": [
+      {
+        "id": "twin-sip-five",
+        "name": "RM5 off RM20 Twin Sips",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 2000,
+        "discount": 500,
+        "cap": 500,
+        "eligible": [
+          "teh-o-ais-gula-batu",
+          "kopi-ais-susu-pekat",
+          "limau-ais-madu",
+          "teh-susu-ais-bunga-telang",
+          "air-baris-gula-gula",
+          "mangga-pandan-fizz"
+        ],
+        "start": "2026-12-01T12:10",
+        "end": "2026-12-01T17:40",
+        "stack": false
+      }
+    ]
+  },
+  {
+    "id": "charred-skewer-bay",
+    "name": "Charred Skewer Bay",
+    "demo": true,
+    "point": "Kembara Court Pickup Shelf",
+    "open": "11:30",
+    "close": "15:00",
+    "cutoff": "14:30",
+    "prep": 12,
+    "fee": 350,
+    "minimumSubtotal": 1800,
+    "items": [
+      {
+        "id": "satay-glazed-chicken-rice",
+        "name": "Satay Glazed Chicken Rice",
+        "price": 1450
+      },
+      {
+        "id": "grilled-fish-skewer-platter",
+        "name": "Grilled Fish Skewer Platter",
+        "price": 1680
+      },
+      {
+        "id": "smoked-veg-skewer-bowl",
+        "name": "Smoked Vegetable Skewer Bowl",
+        "price": 1150
+      },
+      {
+        "id": "charred-beef-skewer-rice",
+        "name": "Charred Beef Skewer Rice",
+        "price": 1950
+      },
+      {
+        "id": "fusion-grill-rice-set",
+        "name": "Fusion Grill Rice Set",
+        "price": 2200
+      },
+      {
+        "id": "crispy-tofu-skewer-sides",
+        "name": "Crispy Tofu Skewer Sides",
+        "price": 780
+      },
+      {
+        "id": "peanut-satay-dip-extra",
+        "name": "Extra Peanut Satay Dip",
+        "price": 400
+      }
+    ],
+    "offers": [
+      {
+        "id": "skewer-bay-group-six",
+        "name": "RM6 off RM30",
+        "scope": "group",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 3000,
+        "discount": 600,
+        "cap": 600,
+        "eligible": [
+          "satay-glazed-chicken-rice",
+          "grilled-fish-skewer-platter",
+          "charred-beef-skewer-rice",
+          "fusion-grill-rice-set"
+        ],
+        "start": "2026-12-01T11:30",
+        "end": "2026-12-01T14:30",
+        "stack": false
+      }
+    ]
+  }
+]

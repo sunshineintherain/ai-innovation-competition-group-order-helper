@@ -2,9 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {validateCatalog} from '../catalog.mjs';
+import {validateGeneratedMerchant} from '../demo-merchant-prompt.mjs';
 
 const fixture = name => JSON.parse(readFileSync(new URL('../fixtures/' + name + '.json', import.meta.url), 'utf8'));
 const paths = raw => validateCatalog(raw).issues.map(x => x.path);
+
+test('each expanded demo has a different-item match on the fixed demonstration clock',()=>{
+  const demos=fixture('enriched-demos');
+  assert.equal(demos.length,6);
+  const now='2026-12-01T12:10';
+  for(const merchant of demos) {
+    assert.deepEqual(validateGeneratedMerchant(merchant,now,demos.filter(other=>other!==merchant)),merchant);
+  }
+  const feeOnly={...demos[1],fee:0,offers:[]};
+  assert.throws(()=>validateGeneratedMerchant(feeOnly,now,[]),/没有可演示/);
+  assert.throws(()=>validateGeneratedMerchant(demos[0],now,demos),/已有商家重名/);
+});
 
 test('minimum merchandise subtotal is optional and independently validated in sen', () => {
   const [discount,fees,minimum]=fixture('group-demos');

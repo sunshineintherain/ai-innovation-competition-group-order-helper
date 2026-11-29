@@ -16,7 +16,8 @@ function demoMerchant(raw) {
   if(!merchant) throw Error('Invalid demo fixture: '+JSON.stringify(issues));
   return merchant;
 }
-const groupDemos = JSON.parse(readFileSync(new URL('./fixtures/group-demos.json',import.meta.url))).map(demoMerchant);
+const groupDemos = ['group-demos','enriched-demos'].flatMap(file=>
+  JSON.parse(readFileSync(new URL('./fixtures/'+file+'.json',import.meta.url))).map(demoMerchant));
 export function addGroupDemos(s, live = s.directories.live) {
   const added = groupDemos.filter(shop => ![...s.directories.demo, ...live].some(m => m.id === shop.id));
   s.directories.demo.push(...structuredClone(added));
@@ -27,6 +28,8 @@ export function seed(previous) {
   const base={merchant:merchant.id,qty:1,point:merchant.point,date:'2026-12-01',minSaving:0};
   const s={mode:'demo',now:demoNow,directories:{demo:[merchant],live:previous?.directories.live||[]},requests:[{...base,id:'a',alias:'Aster',item:'lunch',earliest:'12:20',latest:'12:50'},{...base,id:'b',alias:'Birch',item:'bowl',earliest:'12:35',latest:'13:00'}],groups:[],waiting:{},activity:[],version:randomUUID()};
   addGroupDemos(s);
+  const builtIn = new Set(s.directories.demo.map(shop=>shop.id));
+  s.directories.demo.push(...(previous?.directories.demo ?? []).filter(shop=>!builtIn.has(shop.id)));
   s.savedLive=previous?.mode==='live' ? {requests:previous.requests,groups:previous.groups,activity:previous.activity} : previous?.savedLive;
   refresh(s,'Loaded two fictional lunch requests.');
   return s;
@@ -143,4 +146,3 @@ export function transact(s,a,actor){
   }
   return s;
 }
-

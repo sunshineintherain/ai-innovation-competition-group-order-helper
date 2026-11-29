@@ -85,10 +85,17 @@ async function openRoute() {
 }
 function menu(id) { return board.merchants.find(m => m.id === id); }
 function clock(shop) { return shop.demo && board.demoNow ? board.demoNow : board.now; }
+function restaurantOptions(merchants, selected) {
+  return [true,false].map(demo=>{
+    const shops=merchants.filter(m=>m.demo===demo);
+    return shops.length ? `<optgroup label="${demo?'演示商家':'真实商家'} · ${shops.length} 家">${shops.map(m=>option(m.id,m.name,selected)).join('')}</optgroup>` : '';
+  }).join('');
+}
 function boardView() {
   main.innerHTML = `<div class="page-head"><h1>我的拼单</h1></div><div class="home-grid">
   <section class="panel" id="composer"><h2>发布需求</h2><form class="stack" id="intent-form">
-  <label>选择餐厅<select name="merchant" required>${board.merchants.map(m=>option(m.id,m.name)).join('')}</select></label>
+  <label>选择餐厅<select name="merchant" required>${restaurantOptions(board.merchants)}</select></label>
+  <small id="restaurant-count"></small>
   <div class="menu-note" id="menu"></div>
   <label>拼单需求<textarea name="text" maxlength="700" placeholder="例如：我想在 Demo Café 拼两份 Lunch Set，今天 12:30 到 12:50 能取，每份预算不超过 RM15。"></textarea></label>
   <div><p class="statusline" id="service-mode"></p><div class="button-row"><button class="btn solid" type="submit">解析需求</button>
@@ -101,7 +108,17 @@ function boardView() {
   let parsedFields = {};
   let dateConflict = false;
   const selected = () => menu(input.elements.merchant.value);
+  let catalog = board.merchants;
   let pickupDate = selected() ? clock(selected()).slice(0,10) : '';
+  input.addEventListener('catalog-refresh', () => {
+    const demos = board.merchants.filter(m=>m.demo).length;
+    main.querySelector('#restaurant-count').textContent = `目录共有 ${demos} 家演示商家、${board.merchants.length-demos} 家真实商家。`;
+    if (JSON.stringify(catalog)!==JSON.stringify(board.merchants)) {
+      input.elements.merchant.innerHTML=restaurantOptions(board.merchants,input.elements.merchant.value);
+      catalog=board.merchants;
+      updateMenu();
+    }
+  });
   function updateMenu() {
     const shop = selected();
     main.querySelector('#menu').innerHTML = shop ? `<p><b>${esc(shop.point)}</b> · ${esc(shop.open)}–${esc(shop.close)} 营业</p>
@@ -225,6 +242,7 @@ const waitingReasons = new Map([
 function renderOrders(){
   const orders=document.querySelector('#orders');
   if(!orders) return;
+  document.querySelector('#intent-form').dispatchEvent(new Event('catalog-refresh'));
   document.querySelector('#service-mode').textContent='当前解析服务 · '+board.mode;
   const html=board.requests.map(r=>{
     const shop=menu(r.merchant);
