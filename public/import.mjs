@@ -1,3 +1,5 @@
+import {sessionFetch} from './session.mjs';
+
 const rm = sen => 'RM' + (sen / 100).toFixed(2);
 const el = (tag, text) => {
   const node = document.createElement(tag);
@@ -113,11 +115,20 @@ export function renderImport(container, state, act) {
     entry(result, 'Open ' + m.open + '–' + m.close + ' · order by ' + m.cutoff + ' · preparation ' + m.prep + ' min', '$.open · $.close · $.cutoff · $.prep');
     entry(result, 'Fee per order ' + rm(m.fee), '$.fee');
     if (m.minimumSubtotal != null) entry(result, 'Minimum merchandise subtotal ' + rm(m.minimumSubtotal), '$.minimumSubtotal');
-    m.items.forEach((item,i) => entry(result, item.name + ' · ' + rm(item.price), '$.items[' + i + '].name · $.items[' + i + '].price'));
+    if (m.pickupSlots) entry(result, 'Pickup times ' + m.pickupSlots.join(', '), '$.pickupSlots');
+    m.items.forEach((item,i) => {
+      const base = '$.items[' + i + ']';
+      entry(result, item.name + ' · ' + rm(item.price), base + '.name · ' + base + '.price');
+      if (item.stock != null) entry(result, 'Service-day stock ' + item.stock, base + '.stock');
+      if (item.category) entry(result, 'Category ' + item.category, base + '.category');
+      if (item.countsTowardMinimum === false) entry(result, 'Excluded from the minimum subtotal', base + '.countsTowardMinimum');
+    });
     m.offers.forEach((o,i) => {
       const base = '$.offers[' + i + ']';
       entry(result, (m.demo ? 'Simulated offer · ' : 'Offer · ') + o.name + ' · ' + o.scope + ' orders', base + '.name · ' + base + '.scope');
-      entry(result, 'Spend ' + rm(o.threshold) + ' in eligible items for ' + rm(o.discount) + ' off, capped at ' + rm(o.cap) + '.', base + '.thresholdBasis · .threshold · .discount · .cap');
+      entry(result, 'Spend ' + rm(o.threshold) + ' in eligible items to ' + (o.type==='fee-waiver' ?
+        'waive the order fee.' : 'get ' + rm(o.discount) + ' off, capped at ' + rm(o.cap) + '.'),
+        base + '.thresholdBasis · .threshold · ' + (o.type==='fee-waiver'?'.type':'.discount · .cap'));
       entry(result, 'Eligible items: ' + o.eligible.map(id => m.items.find(item => item.id === id).name).join(', '), base + '.eligible');
       entry(result, o.start.replace('T',' ') + ' to ' + o.end.replace('T',' ') + ' MYT · ' + (o.stack ? 'Stackable with compatible offers' : 'Exclusive offer'), base + '.start · .end · .stack');
     });
@@ -132,7 +143,7 @@ export function renderImport(container, state, act) {
       let raw;
       try { raw = JSON.parse(source.value); }
       catch { throw new Error('Needs review. Correct the JSON syntax and check the terms again.'); }
-      const response = await fetch('/api/preview', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw})});
+      const response = await sessionFetch('/api/preview', {raw});
       if (!response.ok) throw new Error('The preview service could not check the file. Please retry.');
       const data = await response.json();
       if (token !== revision) return;
@@ -211,7 +222,7 @@ export function renderImport(container, state, act) {
     const field = get('[data-prompt-text]');
     if (!prompt.open || field.value) return;
     try {
-      const response = await fetch('/api/admin/demo-prompt', {cache:'no-store'});
+      const response = await sessionFetch('/api/admin/demo-prompt');
       if (!response.ok) throw Error();
       const data = await response.json();
       field.value = data.prompt;
@@ -223,10 +234,7 @@ export function renderImport(container, state, act) {
     generate.disabled = true;
     generationStatus.textContent = 'Generating a draft…';
     try {
-      const response = await fetch('/api/admin/demo-generate', {
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({theme:get('[data-theme]').value}),
-      });
+      const response = await sessionFetch('/api/admin/demo-generate', {theme:get('[data-theme]').value});
       const data = await response.json();
       if (!response.ok) throw Error(data.error || 'Generation failed. Please retry.');
       if (!generate.isConnected) return;

@@ -5,17 +5,35 @@
 运行环境为 Windows 和 Node.js 22 或 24。网站本身使用 Node 内置模块。请使用与本文同目录的脚本。
 
 1. 双击 **创建管理员.cmd**，或运行 `node create-admin.mjs`。命令创建名为 `admin` 的账号，并在该终端显示一次随机密码。请当场保存。再次运行会提示管理员已存在。网站运行期间也可以初始化。
-2. 双击 **启动网站.cmd**。浏览器将打开 [本机首页](http://127.0.0.1:4173)。保留服务窗口，用 Ctrl+C 关闭。也可在本目录运行 `node server.mjs`。
+2. 双击 **启动网站.cmd**。浏览器将打开 [本机首页](http://127.0.0.1:4173)。脚本核对正在运行的服务与启动脚本同目录的构建指纹。如果端口被旧服务占用，关闭旧服务窗口后再运行。保留服务窗口，用 Ctrl+C 关闭。也可在本目录运行 `node server.mjs`。
 3. 用 admin 登录，进入 **管理后台 → 模型接口 → DeepSeek**。已保存密钥时可直接点击 **测试连接 → 设为当前**。首次配置时先进入 **编辑** 并保存。预设地址为 `https://api.deepseek.com`，模型名为 `deepseek-flash`。也可新增兼容 Chat Completions 的接口或切回离线解析。
 4. 在 **Agent 提示词** 点某条样例的 **用于试跑 → 保存并试跑**。后台显示原文、提取字段和追问，试跑只返回草稿结果。编辑提示词后可试跑再发布，展开历史版本可回退。升级会保留自定义发布版本。已有独立草稿时，可保存其中的内容后点 **载入内置新版** 试跑新默认。云端模式会发送需求原文、所选菜单、时间及提示词样例。
 
-## 双账号演示
+## AI 拼单助手
 
-“选择餐厅”下方显示演示商家和真实商家的数量。新版首次启动时会补齐内置商家。内置演示目录共 10 家，包括马来椰浆饭、南印度素食、面点、烘焙、冷饮和融合烤串。所有演示商家使用固定演示时钟。
+在首页注册或登录。直接在聊天框里说想拼的商品、预算和取货时间，也可从商品菜单开始。助手会查询目录和等待中的拼单，列出价格、取货点和原因。可继续修改条件，或按编号发起、加入与确认。双方确认完成后，在 **已配对** 或 **我的请求** 中打开订单，查看对方昵称、WhatsApp 号码和 **在 WhatsApp 联系** 链接。旧账号可以在 **个人资料** 补填带国家或地区区号的号码。
+
+聊天沿用管理后台启用的当前模型接口与密钥。旧配置只有一个启用且已保存密钥的接口时，助手会复用该接口。多个接口可用时，通过管理后台指定当前接口。模型接收本账号的对话与订单上下文，服务端核验它给出的操作。接口失败时可在聊天里重试，也可使用快捷选项。
+
+点击聊天标题旁的 **等待拼单** 可查看当前目录的等待请求，按店铺关系、时段、商品类别和等待状态筛选。点 **查看详情** 会在聊天内显示加入条件和预计应付，随后可单独确认加入。
+
+### 18:30 奶茶演示
+
+可以在同一普通浏览器配置文件中打开三个标签页，分别使用测试账号及号码。
+
+1. C 在 **庭院茶屋** 选择 1 杯乌龙奶茶，取货时间选 **18:30**。
+2. A 在 **暮色茶铺** 选择 2 杯经典奶茶，取货时间选 **18:30**。点击 **查看推荐** 可以看到庭院茶屋的拼单，再点 **继续等这家**。
+3. B 在暮色茶铺选择 1 杯经典奶茶，也选 **18:30**。A 的对话会显示合单离最低起送金额差 **RM2.00**。A 选择 **茶冻 → 确认加购**，随后双方会看到配对成功弹窗。A 预计实付 **RM14.00**，B 预计实付 **RM6.00**。
+
+目录可提供 `pickupSlots`（明确的取货时段）、`items[].stock`（服务日总库存，已成团数量由平台扣减）、`items[].category`（相似商品分类）、`items[].countsTowardMinimum`（是否计入起送金额，默认计入）及 `offers[].type: "fee-waiver"`（免除订单配送费）。已有目录未填写库存的商品可按原规则下单。加购推荐需要明示在库。
+
+## 旧版双账号演示
+
+导航中的 **我的请求** 可打开原有的需求发布页。“选择餐厅”下方显示演示商家和真实商家的数量。内置演示目录共 14 家，所有演示商家使用固定演示时钟。
 
 管理员可从 **管理后台 → 管理和生成演示商家 → Generate a demo merchant** 打开网页生成器。展开 **View generation prompt** 可以选中并复制完整提示词。启用云端模型后，在 **Menu theme** 写入主题，例如“马来校园茶饮，合单分摊配送费”，点击 **Generate draft**。网页会校验并预览草稿。核对菜单、价格和规则后点击 **Confirm and activate**，普通用户就能选到新商家。
 
-管理员退出后，在普通窗口注册 A 账号，例如 `demo-a`，在无痕窗口或另一款浏览器注册 B 账号，例如 `demo-b`。两个普通标签页共用登录状态。密码至少 10 个字符。
+在同一浏览器配置文件中打开两个普通标签页，分别登录 A、B。每个标签页保留自己的登录身份，刷新同一页可继续使用。系统升级后请在原先使用 Cookie 登录的标签页重新登录。密码至少 10 个字符。
 
 | 步骤 | 操作 | 可观察结果 |
 | --- | --- | --- |
@@ -42,7 +60,7 @@
 
 **模型故障。** 超时、鉴权失败或响应格式错误时，页面保留输入并标明离线解析和错误原因。点“重新解析”重试；也可选“手动填写”，或直接补齐草稿后确认发布。预算可填每份上限和整单上限，最低节省金额按该用户整条请求计算。表单金额为 RM，后台以整数 sen 校验。
 
-**本地数据。** 默认保存在 Git 忽略的 `.local/`。账号密码以独立随机盐和 scrypt 哈希存储。模型密钥由服务端保存在本机状态文件，具有该文件读取权限的人可以读取密钥。后台仅显示掩码。备份时应保护整个目录，包括 `board.json.admin`。自定义 `CAMPUS_STATE` 时，初始化与启动使用同一路径，每份数据仅启动一个服务进程。旧目录在首次运行时继承，旧版匿名请求保留在管理员的“目录与演示”中。
+**本地数据。** 默认保存在 Git 忽略的 `.local/`。账号密码以独立随机盐和 scrypt 哈希存储。模型密钥及 WhatsApp 号码保存在服务端本机状态文件，具有该文件读取权限的人可以读取这些信息。备份时应保护整个目录，包括 `board.json.admin`。自定义 `CAMPUS_STATE` 时，初始化与启动使用同一路径，每份数据仅启动一个服务进程。旧目录在首次运行时继承，旧版匿名请求保留在管理员的“目录与演示”中。
 
 ## 验证命令
 
@@ -50,10 +68,19 @@
 
 ```powershell
 node --test test/*.test.mjs
+node test/browser-assistant.cjs
 node test/browser-members.cjs
+node test/browser-tabs.cjs
+node test/browser-group-order.cjs
 ```
 
-测试使用临时数据、临时账号和模拟模型。真实 DeepSeek 连接、账号额度及实际中文解析表现请用自己的 Key 在“测试连接”和“试跑草稿”中验证。
+测试使用临时数据和临时账号。`browser-group-order.cjs` 默认验证离线流程。PowerShell 中设置 `$env:CAMPUS_BROWSER_REAL_MODEL='1'` 后再运行该脚本，可用现有配置的模型验证同一流程。该测试只发送预设的合成需求，并使用新的普通 Chrome 配置文件。运行结束后临时数据和浏览器配置会清除。
+
+## 普通账号数据清理
+
+在项目目录运行 `node cleanup-members.mjs` 查看只读预演。命令读取 `CAMPUS_STATE` 指向的存储，默认使用 `.local/board.json`，同时读取对应的 `.admin` 管理员文件。报告列出各类删除数量、混合归属及本次删除范围的 `scopeFingerprint`。清理前确认范围并停止所有使用该数据文件的服务。确认后运行 `node cleanup-members.mjs --apply <scopeFingerprint> --server-stopped`。未知归属、管理员引用、混合拼单或范围变化会阻止执行。
+
+命令在数据文件旁的 `cleanup-backup-*` 目录保存主数据和管理员文件原件。恢复时停止服务，将备份的 `board.json` 与 `board.json.admin` 分别复制回配置的主数据路径及其 `.admin` 路径，再重启网站。备份含账号资料、密码哈希和模型配置，请存放于受控的本机目录。
 
 ## 原版英文演示说明
 
@@ -121,3 +148,5 @@ node test/browser-import.cjs
 The browser tests require Playwright and an installed Chrome browser. In a standalone development checkout, use `npm install --no-save playwright` if needed. The core app has no third-party runtime dependencies. In the Codex desktop runtime, set `NODE_PATH` to the bundled Node package directory for the import test. Each browser test uses an isolated temporary server and state file. See [validation evidence](VALIDATION.md), [tool disclosure](DISCLOSURE.md), the [browser slides](public/slides.html), and the presentation folder for the offline deck and speaking notes.
 
 The team should rehearse on the actual venue computer, review the English artifacts, confirm team originality and tool disclosure, and decide whether an approved public catalog is ready for a pilot. The measured outcomes are simulated. Adoption, collection reliability, real spending and coordination time require a pilot. The submission deadline is **16 December 2026**. Submission and final sign-off belong to the team. The handbook prohibits amendments or resubmission after submitting.
+
+

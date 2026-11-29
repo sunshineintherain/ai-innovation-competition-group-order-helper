@@ -16,7 +16,7 @@ function createTestAdmin(stateFile) {
   return {name:'admin', password:match[1]};
 }
 
-async function launchBrowser() {
+async function launchBrowser(profile) {
   const bundled = path.resolve(path.dirname(process.execPath),'../node_modules/playwright');
   let chromium;
   try { ({chromium} = require('playwright')); }
@@ -24,19 +24,34 @@ async function launchBrowser() {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
     ({chromium} = require(bundled));
   }
-  if (process.env.BROWSER_CHANNEL) return chromium.launch({channel:process.env.BROWSER_CHANNEL});
-  const executablePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  const channel = process.env.BROWSER_CHANNEL;
+  const executablePath = channel ? undefined : [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && fs.existsSync(p));
-  return chromium.launch({executablePath, headless:true});
+  const options = {channel, executablePath, headless:true};
+  return profile ? chromium.launchPersistentContext(profile, options) : chromium.launch(options);
 }
 
 async function openDemo(page, url, admin) {
   const response = await page.request.post(url+'/api/login', {data:admin});
   assert.equal(response.status(), 200);
+  const {token} = await response.json();
+  await page.goto(url);
+  await page.evaluate(async token=>{
+    const {setSessionToken} = await import('/session.mjs');
+    setSessionToken(token);
+  },token);
   await page.goto(url+'/demo');
 }
 
-module.exports = {createTestAdmin, launchBrowser, openDemo};
+function pageApi(page,path,body) {
+  return page.evaluate(async ({path,body})=>{
+    const {sessionFetch} = await import('/session.mjs');
+    const response = await sessionFetch('/api/'+path,body);
+    return {status:response.status,data:await response.json()};
+  },{path,body});
+}
+
+module.exports = {createTestAdmin, launchBrowser, openDemo, pageApi};
 
 async function run() {
   const http = require('node:http');
@@ -96,7 +111,7 @@ async function run() {
       const page = await browser.newPage({viewport:{width, height:800},locale:'zh-CN'});
       page.setDefaultTimeout(12000);
       page.on('pageerror', e => errors.push(e.message));
-      await page.goto(url);
+      await page.goto(url+'/#orders');
       return page;
     }
     const button = (page,name) => page.getByRole('button',{name,exact:true});
@@ -104,7 +119,14 @@ async function run() {
       if (register) await button(page,'注册账号').click();
       await page.getByLabel('用户名').fill(name);
       await page.getByLabel('密码',{exact:true}).fill(secret);
+      if (register) await page.getByLabel('WhatsApp 号码').fill(name==='同学甲'?'+60123456789':'+60123456788');
       await button(page,register?'注册并登录':'登录').click();
+      if (name===admin.name) {
+        await page.getByRole('link',{name:'补填 WhatsApp'}).click();
+        await page.getByLabel('WhatsApp 号码').fill('+60123456787');
+        await button(page,'绑定并进入商品页').click();
+        await page.getByRole('link',{name:'我的请求'}).click();
+      }
       await page.getByRole('heading',{name:'我的拼单',exact:true}).waitFor();
     }
     const manager = await session(1250);
@@ -135,11 +157,12 @@ async function run() {
     await manager.locator('#trial-output').getByText('字段齐全。').waitFor();
     await button(manager,'发布此版本').click();
     await manager.locator('#published').getByText(/v2/).waitFor();
-    assert.equal((await (await manager.request.get(url+'/api/my-board')).json()).requests.length,0);
+    assert.equal((await pageApi(manager,'my-board')).data.requests.length,0);
     const a = await session(1280), b = await session(390);
     await authenticate(a,'同学甲',password,true);
     await authenticate(b,'同学乙',password,true);
-    await a.getByText(/目录共有 10 家演示商家/).waitFor();
+    const initialDemoCount = (await pageApi(a,'my-board')).data.merchants.filter(shop=>shop.demo).length;
+    await a.getByText(new RegExp(`目录共有 ${initialDemoCount} 家演示商家`)).waitFor();
     await manager.getByRole('link',{name:'管理和生成演示商家'}).click();
     await manager.getByText('Generate a demo merchant',{exact:true}).click();
     await manager.getByText('View generation prompt',{exact:true}).click();
@@ -149,7 +172,7 @@ async function run() {
     await manager.getByText('Ready for confirmation',{exact:true}).waitFor();
     assert.equal(await a.locator('select[name=merchant] option[value=browser-demo-kitchen]').count(),0);
     await button(manager,'Confirm and activate').click();
-    await a.getByText(/目录共有 11 家演示商家/).waitFor();
+    await a.getByText(new RegExp(`目录共有 ${initialDemoCount+1} 家演示商家`)).waitFor();
     assert.equal(await a.locator('select[name=merchant] option[value=browser-demo-kitchen]').count(),1);
     await a.getByLabel('选择餐厅').selectOption('fern-table');
     await a.getByLabel('拼单需求',{exact:true}).fill('明天 12:30 到 12:50 取 1 份姜鸡饭。');
@@ -196,14 +219,14 @@ async function run() {
     await button(b,'确认我的方案').click();
     await a.getByRole('heading',{name:'全员已确认'}).waitFor();
     await b.getByRole('heading',{name:'全员已确认'}).waitFor();
-    assert.equal((await b.request.get(url+'/api/admin')).status(),403);
+    assert.equal((await pageApi(b,'admin')).status,403);
     const foreign = await a.locator('.own-card').getAttribute('data-request');
-    assert.equal((await b.request.post(url+'/api/my-action',{data:{type:'save',request:{id:foreign}}})).status(),403);
+    assert.equal((await pageApi(b,'my-action',{type:'save',request:{id:foreign}})).status,403);
 
     await stop();
     url = await start();
     for (const [page,name] of [[a,'同学甲'],[b,'同学乙']]) {
-      await page.goto(url);
+      await page.goto(url+'/#orders');
       await authenticate(page,name,password);
       await page.getByRole('heading',{name:'全员已确认'}).waitFor();
     }

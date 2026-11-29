@@ -1,4 +1,6 @@
 import {mountAdmin} from './admin.mjs';
+import {mountAssistant,renderContacts} from './assistant-ui.mjs';
+import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
 
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
@@ -18,11 +20,13 @@ function notify(message, error=false) {
   noticeTimer = setTimeout(() => notice.className = '', error ? 9000 : 4000);
 }
 async function api(path, body) {
-  const response = await fetch('/api/' + path, body === undefined ? {cache:'no-store'} :
-    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const token = sessionToken();
+  const response = await sessionFetch('/api/' + path, body, token);
   const data = await response.json();
+  if (token !== sessionToken()) throw Error('登录状态已更新，请重试。');
   if (!response.ok) {
-    if (response.status === 401 && user && path !== 'login') {
+    if (response.status === 401 && user && path !== 'login' && path !== 'register') {
+      setSessionToken(null);
       user = null;
       authView();
     }
@@ -36,13 +40,16 @@ async function busy(trigger, task) {
   finally { trigger.disabled = false; }
 }
 function header() {
-  nav.innerHTML = user ? `<a href="#orders" ${route==='board'?'aria-current="page"':''}>我的拼单</a>` +
+  nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a>
+    <a href="#orders" ${route==='board'?'aria-current="page"':''}>我的请求</a>
+    <a href="#profile" ${route==='profile'?'aria-current="page"':''}>${user.whatsappBound?'个人资料':'补填 WhatsApp'}</a>` +
     (user.role === 'admin' ? `<a href="#admin" ${route==='admin'?'aria-current="page"':''}>管理后台</a><a href="/demo">目录与演示</a>` : '') : '';
   account.innerHTML = user ? `<span>${esc(user.name)}</span>` + button('退出','logout') : '';
 }
 account.onclick = e => {
   if (e.target.closest('[data-do=logout]')) busy(e.target, async () => {
     await api('logout', {});
+    setSessionToken(null);
     user = null;
     history.replaceState(null,'',location.pathname);
     authView();
@@ -53,18 +60,39 @@ function authView(register=false) {
   board = null;
   route = 'auth'; header();
   main.innerHTML = `<div class="auth-layout"><section class="auth-hero"><h1>校园拼单</h1>
-    <p>选一家餐厅，写下想吃的菜和取餐时间。找到合适的同学后，就能一起确认优惠和应付金额。</p></section>
+    <p>告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。</p></section>
     <section class="panel"><div class="auth-title"><h2>${register?'注册账号':'账号登录'}</h2>
     ${button(register?'已有账号，去登录':'注册账号','switch')}</div>
     <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required minlength="2" maxlength="40"></label>
     <label>密码<input name="password" type="password" autocomplete="${register?'new':'current'}-password" required ${register?'minlength="10"':''} maxlength="128"></label>
-    ${register?'<small>密码至少 10 个字符。</small>':''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div>`;
+    ${register?'<small>密码至少 10 个字符。</small>'+whatsappField():''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div>`;
   main.querySelector('[data-do=switch]').onclick = () => authView(!register);
   main.querySelector('form').onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
-      await api(register?'register':'login', Object.fromEntries(new FormData(e.target)));
+      const result = await api(register?'register':'login', Object.fromEntries(new FormData(e.target)));
+      if (!e.target.isConnected) return;
+      setSessionToken(result.token);
       user = (await api('me')).user;
+      await openRoute();
+    });
+  };
+}
+function whatsappField() {
+  return '<label>WhatsApp 号码<input name="whatsapp" type="tel" autocomplete="tel" placeholder="+60 12 345 6789" required maxlength="32"></label><small>请填写含国家或地区区号的号码。拼单成功后，号码只向该笔拼单的其他成员显示。</small>';
+}
+function profileView() {
+  main.innerHTML=`<div class="auth-layout"><section class="auth-hero"><h1>个人资料</h1>
+    <p>拼单成功后，你可以在订单详情查看其他成员的 WhatsApp。</p></section>
+    <section class="panel"><h2>WhatsApp 联系方式</h2>${user.whatsappBound ? '<p>已绑定 WhatsApp。</p><a href="#orders">查看我的请求</a>' :
+      `<form class="stack">${whatsappField()}<button class="btn solid">绑定并进入商品页</button></form>`}</section></div>`;
+  const form=main.querySelector('form');
+  if (!form) return;
+  form.onsubmit = event => {
+    event.preventDefault();
+    busy(event.submitter,async()=>{
+      user=(await api('whatsapp',Object.fromEntries(new FormData(event.target)))).user;
+      history.replaceState(null,'',location.pathname);
       await openRoute();
     });
   };
@@ -72,9 +100,16 @@ function authView(register=false) {
 async function openRoute() {
   if (!user) return authView();
   const generation = ++boardGeneration;
-  route = user.role === 'admin' && location.hash === '#admin' ? 'admin' : 'board';
+  route = user.role === 'admin' && location.hash === '#admin' ? 'admin' :
+    location.hash === '#orders' ? 'board' : location.hash === '#profile' ? 'profile' : 'assistant';
   header();
+  if (route==='profile') return profileView();
   main.innerHTML = '<p class="loading">正在读取…</p>';
+  if (route==='assistant') {
+    const data=await api('assistant');
+    if (generation===boardGeneration) mountAssistant(main,{api,esc,rm,data,isCurrent:()=>boardGeneration===generation});
+    return;
+  }
   const data = await api('my-board');
   if (generation !== boardGeneration) return;
   board = data;
@@ -124,7 +159,7 @@ function boardView() {
     main.querySelector('#menu').innerHTML = shop ? `<p><b>${esc(shop.point)}</b> · ${esc(shop.open)}–${esc(shop.close)} 营业</p>
       <p>${shop.items.map(i=>esc(i.name)+' '+rm(i.price)).join(' · ')}</p>
       <p>每单费用 ${rm(shop.fee)}${shop.minimumSubtotal ? ' · 起送商品小计 '+rm(shop.minimumSubtotal) : ''}</p>
-      ${shop.offers.map(o=>`<p>${esc(o.name)} · 合资格商品小计满 ${rm(o.threshold)} 减 ${rm(Math.min(o.discount,o.cap))} · ${o.scope==='group'?'合单适用':o.scope==='solo'?'单点适用':'单点及合单适用'}</p>`).join('')}
+      ${shop.offers.map(o=>`<p>${esc(o.name)} · 合资格商品小计满 ${rm(o.threshold)} ${o.type==='fee-waiver'?'免配送费':'减 '+rm(Math.min(o.discount,o.cap))} · ${o.scope==='group'?'合单适用':o.scope==='solo'?'单点适用':'单点及合单适用'}</p>`).join('')}
       <p id="pickup-day">取餐日期 · ${esc(pickupDate)} MYT</p>
       ${shop.demo?`<p>固定演示时间 · ${esc(clock(shop).replace('T',' '))} MYT</p>`:''}` : '当前没有可选餐厅。';
   }
@@ -250,12 +285,13 @@ function renderOrders(){
     const item=shop?.items.find(i=>i.id===r.item);
     const belowMinimum=item && item.price*r.qty < shop.minimumSubtotal;
     const terms=[r.budgetPerItem!=null?'每份上限 '+rm(r.budgetPerItem):'',r.budgetTotal!=null?'总预算 '+rm(r.budgetTotal):'',r.minSaving?'至少节省 '+rm(r.minSaving):''].filter(Boolean);
+    const assistant = r.assistant;
     return `<article class="own-card" data-request="${esc(r.id)}"><h3>${esc(shop?.name)}</h3>
     <p>${esc(item?.name)} × ${esc(r.qty)}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
     ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(item.price*r.qty)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
     ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
-    <div class="button-row">${button('编辑请求','edit')}${button('撤回请求','withdraw')}</div></article>`;
+    <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a>':button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
   }).join('')||'<p class="muted">还没有发布请求。发布后可在这里查看匹配进展。</p>';
   if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';
@@ -271,7 +307,8 @@ function proposal(g,r){
     <small class="line-item">${esc(menu(r.merchant)?.items.find(i=>i.id===row.item)?.name)} × ${esc(row.qty)}</small></th>
     <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`).join('')}
     </tbody><tfoot><tr class="total"><th scope="row">合计</th><td>${rm(g.total)}</td><td>${savingLabel(g.saving)}</td><td></td></tr></tfoot>
-    </table></div>${g.confirmed.includes(r.id)?'':button('确认我的方案','confirm','solid')}</section>`;
+    </table></div>${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
+      r.assistant || g.choices?.length>1?'等待聊天中的优惠选择':button('确认我的方案','confirm','solid')}</section>`;
 }
 setInterval(async()=>{
   if(!user || route!=='board' || !document.querySelector('#orders') || pollBusy || document.hidden) return;
@@ -284,4 +321,9 @@ setInterval(async()=>{
   finally {pollBusy=false;}
 },3000);
 window.addEventListener('hashchange',()=>openRoute().catch(e=>notify(e.message,true)));
-try {user=(await api('me')).user;await openRoute();} catch(error){notify(error.message,true);}
+try {
+  user=(await api('me')).user;
+  if (!user) setSessionToken(null);
+  await openRoute();
+} catch(error){notify(error.message,true);}
+

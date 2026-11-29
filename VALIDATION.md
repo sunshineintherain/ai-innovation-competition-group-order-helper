@@ -1,5 +1,37 @@
 # 验收记录
 
+## 双标签页、对话拼单及成单联系人
+
+在 Windows、Node.js 24.22.3 和 Chrome 中，从网站首页使用临时数据和测试账号。两页来自同一个由 Playwright 启动的普通 Chrome 配置文件，后端日志只记录测试账号昵称。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 同浏览器双标签页 | 修复前，两页随后访问 `/api/me` 都得到 B。修复后，两个普通标签页分别登录，网络响应和后端日志分别识别 A、B。刷新保留身份，A 退出和切换账号后 B 仍可访问自己的订单。 |
+| 真实模型和业务操作 | 网站用保存的 DeepSeek 配置处理“我想拼一杯奶茶，预算 12 块，晚上七点取”“换成无糖，七点半也可以”“就选第二个，帮我发起”。重查推荐出现 19:30 的无糖备选，后端保存了宿舍茶摊的一笔请求和 RM12.00 上限。B 通过对话查询、选择并确认加入。相同消息重放后各一次请求，形成同一笔成单。 |
+| 双方成单详情 | A、B 各看到对方的昵称、号码和对应 `wa.me` 链接。刷新与从“我的请求”打开均一致。候选拼单、无关账号响应中没有号码。 |
+| 私有数据与边界 | 两页刷新后只显示本账号的对话。第三账号提交他人会话或撤回请求被拒绝，订单与成单联系人查询为空。HTTP 回归确认过时加入不会创建订单，旧账号补填号码后已有订单可显示更新。 |
+
+真实 DeepSeek 浏览器端到端与离线浏览器端到端均完成。旧版快捷选项的模型测试另用本机模拟服务。[真实模型浏览器日志](docs/acceptance-2026-11-29.txt) 和这份记录省略测试号码、认证令牌和密钥。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `node --test test/*.test.mjs` | 49 通过，0 失败，0 跳过。 |
+| `node test/browser-group-order.cjs` | 离线端到端通过。 |
+| `$env:CAMPUS_BROWSER_REAL_MODEL='1'; node test/browser-group-order.cjs` | 真实 DeepSeek 端到端通过。 |
+| `node test/browser-tabs.cjs` | 同一普通 Chrome 配置文件、双页登录与刷新、退出和换号通过。 |
+| `node test/browser-assistant.cjs` | 模拟模型的快捷选项、配对、联系人和历史订单通过。 |
+| `node test/browser-members.cjs`、`node test/browser.cjs`、`node test/browser-import.cjs` | 旧版成员与管理员入口、演示和目录导入通过。 |
+
+本机正式数据在确认更新后的范围后完成清理。4 条普通账号请求、2 个等待条目、1 笔成单和 2 个 AI 会话及其关联数据已清除，重查目标计数均为 0。正式账号资料、密码哈希、管理员内容和目录已与清理前备份逐项比对。临时管理员和普通账号在清理与重启后仍可用原测试密码登录。正式账号的明文密码未提供。
+
+启动脚本已改为按构建指纹验证 4173 上的服务。验证覆盖旧协议服务占用端口时拒绝复用、临时端口冷启动，以及正式清理后用脚本重启并获得首页 HTTP 200。
+
+### 实现参考
+
+- Vercel AI SDK 的多步工具调用示例把模型决策、服务端执行和基于工具结果的解释分开。这里沿用现有 Chat Completions 适配器传递结构化操作，复用本项目的目录、权限和定价引擎。未复制源码或引入 SDK。 [Vercel AI SDK 多步工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling#example)
+- express-session 的 `Session options` 说明了客户端凭据和服务端会话记录的关系。本项目保留 Node HTTP 和服务端会话表，由标签页的 `sessionStorage` 持有独立令牌。未复制源码或引入 Express。 [express-session README](https://github.com/expressjs/session#sessionoptions)
+- Playwright 的页面文档和 `launchPersistentContext` API 用于启动真实 Chrome 配置文件，并通过同一个上下文创建普通标签页。 [Playwright 页面](https://playwright.dev/docs/pages) · [持久化 Chrome 上下文](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
+
 ## 扩充演示商家
 
 本机原有进程仍在运行旧版目录，普通用户只能看到 Demo Café。重启新版服务后，现场确认同一本机状态加载了 10 家演示商家。新增 6 家实际由 DeepSeek 生成，共 39 道菜。每家菜单均通过目录校验和不同菜品的双人匹配校验。
@@ -68,3 +100,6 @@ Reset the demo. In Merchant catalog, select **Review terms for Demo Café**. Cha
 | Functionality and technical implementation · 25% | Editable parsing, source-linked catalog decisions, computed activity, API/state tests, browser workflow and README decision rules. |
 | Practical application and potential impact · 20% | Per-member and total net savings, merchant onboarding path, current limits and proposed pilot measures. All reported savings are simulated. |
 | Presentation and demonstration · 15% | Seven English slides, timed ten-minute presenter guide, five-minute Q&A and resettable browser demo. |
+
+
+

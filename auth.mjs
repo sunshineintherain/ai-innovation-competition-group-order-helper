@@ -27,7 +27,15 @@ export async function newAccount(name, password, role) {
   return {id: randomUUID(), name, login: name.toLowerCase(), role, salt, hash};
 }
 
-export function publicAccount({id, name, role}) { return {id, name, role}; }
+export function whatsappNumber(value) {
+  const number = typeof value === 'string' ? value.trim().replace(/[ ()-]/g, '') : '';
+  if (!/^\+[1-9]\d{6,14}$/.test(number)) fail(400, '请输入包含国家或地区区号的 WhatsApp 号码，例如 +60123456789。');
+  return number;
+}
+
+export function publicAccount({id, name, role, whatsapp}) {
+  return {id, name, role, whatsappBound: Boolean(whatsapp)};
+}
 
 export async function verifyPassword(account, password) {
   const hash = await derive(password, account?.salt || 'unknown-account', 64);

@@ -18,8 +18,10 @@ function demoMerchant(raw) {
 }
 const groupDemos = ['group-demos','enriched-demos'].flatMap(file=>
   JSON.parse(readFileSync(new URL('./fixtures/'+file+'.json',import.meta.url))).map(demoMerchant));
-export function addGroupDemos(s, live = s.directories.live) {
-  const added = groupDemos.filter(shop => ![...s.directories.demo, ...live].some(m => m.id === shop.id));
+const teaDemos = JSON.parse(readFileSync(new URL('./fixtures/tea-demos.json',import.meta.url))).map(demoMerchant);
+export function addGroupDemos(s, live = s.directories.live, {member = false} = {}) {
+  const fixtures = member ? [...groupDemos,...teaDemos] : groupDemos;
+  const added = fixtures.filter(shop => ![...s.directories.demo, ...live].some(m => m.id === shop.id));
   s.directories.demo.push(...structuredClone(added));
   return added.length > 0;
 }
@@ -38,23 +40,61 @@ export function view(s) {
   const {directories,savedLive,...rest}=s;
   return {...rest,groups:s.groups.map(({terms,...g})=>g),merchants:directories[s.mode],language:process.env.CAMPUS_MODEL?'Local model configured':'Local English parser'};
 }
+export function availableMerchants(s) {
+  const used = new Map();
+  for (const group of s.groups.filter(g=>g.status==='complete')) {
+    for (const request of s.requests.filter(r=>group.ids.includes(r.id) && r.date===s.now.slice(0,10))) {
+      for (const {item, qty} of [request, ...(request.addons ?? [])]) {
+        const key = request.merchant + '/' + item;
+        used.set(key, (used.get(key) ?? 0) + qty);
+      }
+    }
+  }
+  return s.directories[s.mode].map(shop=>({...shop,items:shop.items.map(item=>
+    item.stock == null ? item : {...item,stock:Math.max(0,item.stock-(used.get(shop.id+'/'+item.id)??0))})}));
+}
 function refresh(s,event,invalid=new Set()){
   const old=s.groups;
-  const pinned=old.filter(g=>g.status==='complete' && !g.ids.some(id=>invalid.has(id)));
-  const pinnedIds=new Set(pinned.flatMap(g=>g.ids));
-  const requests=s.requests.filter(r=>!pinnedIds.has(r.id));
-  const result=evaluate({requests,merchants:s.directories[s.mode],now:s.now});
-  s.groups=[...pinned,...result.groups.map(group=>{
-    const terms=JSON.stringify([group.ids.map(id=>s.requests.find(r=>r.id===id)),group.pickup,group.until,group.deadline,group.offer,group.rows,group.total]);
-    const prior=old.find(g=>g.terms===terms && !g.ids.some(id=>invalid.has(id)));
-    return {...group,terms,key:prior?.key||randomUUID(),confirmed:prior?.confirmed||[],status:'proposed'};
-  })];
+  s.groups=old.filter(g=>g.status==='complete' && (g.assistant || !g.ids.some(id=>invalid.has(id))));
+  let result, proposed;
+  do {
+    const pinnedIds=new Set(s.groups.flatMap(g=>g.ids));
+    const requests=s.requests.filter(r=>!pinnedIds.has(r.id));
+    result=evaluate({requests,merchants:availableMerchants(s),now:s.now});
+    proposed=result.groups.map(group=>{
+      const orders=group.ids.map(id=>s.requests.find(r=>r.id===id));
+      const terms=JSON.stringify([orders,group.pickup,group.until,group.deadline,group.offer,group.rows,group.total,
+        ...(group.assistant ? [group.choices] : [])]);
+      const prior=old.find(g=>g.terms===terms && !g.ids.some(id=>invalid.has(id)));
+      return {...group,terms,key:prior?.key||randomUUID(),confirmed:prior?.confirmed||[],status:'proposed'};
+    });
+    // A conversational join waits for the host's explicit approval before the order is settled.
+    const ready=proposed.find(g=>g.automatic && g.choices.length===1 &&
+      !g.ids.some(id=>s.requests.find(r=>r.id===id)?.awaitHost));
+    if (!ready) break;
+    const request=s.requests.find(r=>r.id===ready.ids[0]);
+    const shop=s.directories[s.mode].find(m=>m.id===request.merchant);
+    settle(s,ready,shop);
+    s.groups.push(ready);
+  } while (true);
+  s.groups.push(...proposed);
   s.waiting=result.waiting;
   for(const line of result.activity) log(s,line);
   const retired=old.filter(g=>!s.groups.some(n=>n.key===g.key)).length;
   if(retired) log(s,'Released '+retired+' previous group proposal'+(retired===1?'':'s')+'.');
   log(s,event);
   s.version=randomUUID();
+}
+function settle(s, group, shop) {
+  group.status='complete';
+  group.confirmed=[...group.ids];
+  if (group.assistant) {
+    group.summary={shop:shop.name,point:shop.point,date:s.requests.find(r=>r.id===group.ids[0]).date};
+    group.rows.forEach(row=>{
+      const request=s.requests.find(r=>r.id===row.id);
+      row.products=[request,...(request.addons??[])].map(({item,qty})=>({name:shop.items.find(i=>i.id===item).name,qty}));
+    });
+  }
 }
 export function tick(s, now=localNow()){
   if(s.mode==='live' && s.now!==now){s.now=now;refresh(s,'Rechecked the board at '+s.now.slice(11)+' MYT.');return true;}
@@ -77,6 +117,22 @@ function cleanRequest(s,input,actor){
     }
     requireValue(input.text==null || (typeof input.text==='string' && input.text.length<=2000),'需求原文最多 2000 个字符。');
     r.text=input.text??'';
+    if(input.assistant === true){
+      r.assistant=true;
+      if (input.manualMatch === true) r.manualMatch=true;
+      if (input.awaitHost === true) r.awaitHost=true;
+      if (input.targetPeer != null) {
+        requireValue(typeof input.targetPeer==='string' && /^[a-zA-Z0-9-]{1,64}$/.test(input.targetPeer) && input.targetPeer!==r.id,'拼单目标无效。');
+        r.targetPeer=input.targetPeer;
+      }
+      requireValue(r.earliest===r.latest,'请选择一个具体取货时段。');
+      if(input.offerSelection) r.offerSelection=input.offerSelection;
+      if(input.addons?.length){
+        requireValue(input.addons.length<=20 && new Set(input.addons.map(i=>i.item)).size===input.addons.length &&
+          input.addons.every(i=>merchant?.items.some(product=>product.id===i.item) && uint(i.qty,20) && i.qty>0),'加购商品或数量无效。');
+        r.addons=input.addons.map(({item,qty})=>({item,qty}));
+      }
+    }
   }else{
     requireValue(aliases.includes(r.alias),'Choose a fictional alias from the list.');
     requireValue(!s.requests.some(other=>other.alias===r.alias && other.id!==r.id),'This alias already has a request. Edit that request or choose another alias.');
@@ -122,13 +178,19 @@ export function transact(s,a,actor){
     case 'save':{
       const request=cleanRequest(s,a.request,actor);
       const index=s.requests.findIndex(r=>r.id===request.id);
-      if(index<0){requireValue(s.requests.length<12,'The board supports 12 active requests.');s.requests.push(request);}
+      requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(request.id)),'配对成功的请求已锁定。');
+      if(index<0){
+        const settled=s.groups.filter(g=>g.assistant && g.status==='complete').flatMap(g=>g.ids).length;
+        requireValue(s.requests.length-settled<12,'The board supports 12 active requests.');
+        s.requests.push(request);
+      }
       else if(Object.keys(request).length===Object.keys(s.requests[index]).length && Object.keys(request).every(k=>s.requests[index][k]===request[k])) return s;
       else s.requests[index]=request;
       refresh(s,'Checked '+request.alias+'’s '+(index<0?'new':'updated')+' request.',new Set([request.id]));break;
     }
     case 'withdraw':{
       if(!s.requests.some(r=>r.id===a.id)) return s;
+      requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(a.id)),'配对成功的请求已锁定。');
       s.requests=s.requests.filter(r=>r.id!==a.id);
       refresh(s,'Withdrew one request and checked the remaining requests.',new Set([a.id]));break;
     }
@@ -136,13 +198,19 @@ export function transact(s,a,actor){
       const g=s.groups.find(g=>g.key===a.key);
       requireValue(g?.ids.includes(a.id),'This proposal has changed. Review the current match before confirming.');
       if(g.confirmed.includes(a.id)) return s;
+      requireValue(!g.assistant || g.choices.length===1,'请先在聊天中选择优惠。');
       g.confirmed.push(a.id);
       const alias=s.requests.find(r=>r.id===a.id).alias;
       log(s,alias+' confirmed the displayed price and pickup time.');
-      if(g.confirmed.length===g.ids.length){g.status='complete';log(s,'All members confirmed. Created one group summary.');}
+      if(g.confirmed.length===g.ids.length){
+        const shop=s.directories[s.mode].find(m=>m.id===s.requests.find(r=>r.id===a.id).merchant);
+        settle(s,g,shop);
+        refresh(s,'All members confirmed. Created one group summary.');
+      }
       s.version=randomUUID();break;
     }
     default:throw Error('Unknown board action.');
   }
   return s;
 }
+

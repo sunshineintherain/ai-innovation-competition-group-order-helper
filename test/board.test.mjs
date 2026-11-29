@@ -65,3 +65,4 @@ test('unreachable local model returns a usable structured draft',async(t)=>{
  const r=await interpret({text:'Lunch set today'},view(seed()),'test-model');
  assert.match(r.mode,/unavailable/);assert.equal(r.fields.item,'lunch');
 });
+

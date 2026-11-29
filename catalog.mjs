@@ -1,7 +1,7 @@
 const fields = {
-  merchant: ['id', 'name', 'demo', 'point', 'open', 'close', 'cutoff', 'prep', 'fee', 'minimumSubtotal', 'items', 'offers'],
-  item: ['id', 'name', 'price'],
-  offer: ['id', 'name', 'scope', 'thresholdBasis', 'threshold', 'discount', 'cap', 'eligible', 'start', 'end', 'stack'],
+  merchant: ['id', 'name', 'demo', 'point', 'open', 'close', 'cutoff', 'prep', 'fee', 'minimumSubtotal', 'pickupSlots', 'items', 'offers'],
+  item: ['id', 'name', 'price', 'stock', 'category', 'countsTowardMinimum'],
+  offer: ['id', 'name', 'scope', 'thresholdBasis', 'threshold', 'discount', 'cap', 'eligible', 'start', 'end', 'stack', 'type'],
 };
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const minuteStamp = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -58,6 +58,14 @@ export function validateCatalog(raw) {
   if (!Number.isInteger(raw.prep) || raw.prep < 0 || raw.prep > 1439) issue('$.prep', 'Enter preparation time in whole minutes from 0 to 1439.');
   amount(raw.fee, '$.fee');
   if (Object.hasOwn(raw, 'minimumSubtotal')) amount(raw.minimumSubtotal, '$.minimumSubtotal');
+  if (Object.hasOwn(raw, 'pickupSlots') && list(raw.pickupSlots, '$.pickupSlots', 1, 96)) {
+    const seen = new Set();
+    raw.pickupSlots.forEach((time, i) => {
+      if (typeof time !== 'string' || !timePattern.test(time) || time < raw.open || time > raw.close || seen.has(time))
+        issue('$.pickupSlots[' + i + ']', 'Enter a unique pickup time within opening hours.');
+      seen.add(time);
+    });
+  }
   const items = new Set();
   if (list(raw.items, '$.items', 1, 100)) raw.items.forEach((item, i) => {
     const p = '$.items[' + i + ']';
@@ -65,6 +73,10 @@ export function validateCatalog(raw) {
     identifier(item.id, p + '.id', items);
     label(item.name, p + '.name');
     amount(item.price, p + '.price', 1);
+    if (Object.hasOwn(item, 'stock')) amount(item.stock, p + '.stock');
+    if (Object.hasOwn(item, 'category')) label(item.category, p + '.category');
+    if (Object.hasOwn(item, 'countsTowardMinimum') && typeof item.countsTowardMinimum !== 'boolean')
+      issue(p + '.countsTowardMinimum', 'Specify whether this item counts toward the minimum.');
   });
   const offers = new Set();
   if (list(raw.offers, '$.offers', 0, 8)) raw.offers.forEach((offer, i) => {
@@ -75,8 +87,14 @@ export function validateCatalog(raw) {
     if (!['solo', 'group', 'any'].includes(offer.scope)) issue(p + '.scope', 'Specify solo, group or any.');
     if (offer.thresholdBasis !== 'eligible-subtotal') issue(p + '.thresholdBasis', 'Confirm the minimum spend counts eligible items before fees. Enter eligible-subtotal only if verified.');
     amount(offer.threshold, p + '.threshold');
-    amount(offer.discount, p + '.discount', 1);
-    amount(offer.cap, p + '.cap', 1);
+    if (offer.type === 'fee-waiver') {
+      if (offer.stack !== false || Object.hasOwn(offer, 'discount') || Object.hasOwn(offer, 'cap'))
+        issue(p, 'A fee waiver is exclusive and removes the listed order fee.');
+    } else {
+      if (Object.hasOwn(offer, 'type') && offer.type !== 'discount') issue(p + '.type', 'Specify discount or fee-waiver.');
+      amount(offer.discount, p + '.discount', 1);
+      amount(offer.cap, p + '.cap', 1);
+    }
     if (typeof offer.stack !== 'boolean') issue(p + '.stack', 'Set true if this rule may combine with other stackable rules, or false if exclusive.');
     if (list(offer.eligible, p + '.eligible', 1, 100)) {
       const seen = new Set();

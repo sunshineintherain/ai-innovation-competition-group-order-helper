@@ -18,3 +18,5 @@
 **Data and assets.** The team supplied the competition handbook. All merchant terms, names used as student aliases, menu prices and transactions shown in the demo are fictional test inputs. The interface uses local typography, CSS and text. No real purchases, student records or merchant endorsements are reported.
 
 **Skills inventory.** The installed catalog included PDF reading, presentations, verification, browser control, debugging, planning, scientific and academic workflows, office documents and skill installation. The bundled parser, browser automation and slide authoring libraries covered this project. No additional skill installation was needed. The team should add any platforms or models it uses after handoff before final submission.
+
+

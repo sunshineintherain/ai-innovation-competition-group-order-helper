@@ -1,16 +1,18 @@
 import {randomUUID} from 'node:crypto';
-import {seed, tick, transact, localNow, demoNow} from './board.mjs';
+import {seed, tick, transact, localNow, demoNow, addGroupDemos} from './board.mjs';
 import {differentPickupDay, todayOnly} from './intent.mjs';
 
 const modes = ['demo', 'live'];
 
 export function initialBoard(legacyState = seed()) {
   // Import reviewed menus only. The legacy aliases have no verified account owner.
-  return Object.fromEntries(modes.map(mode => [mode, {
+  const board = Object.fromEntries(modes.map(mode => [mode, {
     mode, now: mode === 'demo' ? demoNow : localNow(),
     directories: {[mode]: structuredClone(legacyState.directories[mode]), [mode === 'demo' ? 'live' : 'demo']: []},
     requests: [], groups: [], waiting: {}, activity: [], version: randomUUID(),
   }]));
+  addGroupDemos(board.demo, board.live.directories.live, {member:true});
+  return board;
 }
 
 export function syncMemberCatalog(board, merchant) {
@@ -46,13 +48,15 @@ export function memberPickup(board, user, input, {parsing = false} = {}) {
   return {source, target, date};
 }
 
-export function memberAction(board, user, action) {
+export function memberAction(board, user, action, {assistant = false, newId} = {}) {
   if (action?.type === 'save') {
     const input = action.request;
     if (!input || typeof input !== 'object') throw Error('请填写拼单请求。');
     const {source, target, date} = memberPickup(board, user, input);
-    const id = source ? input.id : randomUUID();
-    transact(target, {type: 'save', request: {...input, id, date}}, user);
+    const id = source ? input.id : newId ?? randomUUID();
+    if (!assistant && source?.requests.find(r=>r.id===id)?.assistant)
+      throw Error('请在 AI 拼单助手中修改这条请求。');
+    transact(target, {type: 'save', request: {...input, id, date, assistant}}, user);
     if (source && source !== target) transact(source, {type: 'withdraw', id});
   } else if (action?.type === 'withdraw' || action?.type === 'confirm') {
     const source = ownRequest(board, user, action.id);
@@ -63,7 +67,7 @@ export function memberAction(board, user, action) {
   return memberView(board, user);
 }
 
-export function memberView(board, user) {
+export function memberView(board, user, contacts) {
   const result = {now: board.live.now, demoNow: board.demo.now, merchants: [], requests: [], groups: [], waiting: {}};
   for (const mode of modes) {
     const s = board[mode];
@@ -75,13 +79,13 @@ export function memberView(board, user) {
       result.requests.push(request);
       if (s.waiting[request.id]) result.waiting[request.id] = s.waiting[request.id];
     }
-    for (const {terms, ...group} of s.groups) {
+    for (const {terms, contactConsent, ...group} of s.groups) {
       if (!group.ids.some(id => own.has(id))) continue;
       const rows = group.rows.map(row => {
         const {alias, item, qty} = s.requests.find(r => r.id === row.id);
         return {...row, alias, item, qty};
       });
-      result.groups.push({...group, rows});
+      result.groups.push({...group, rows, ...(group.status === 'complete' && contacts ? {contacts: contacts(s, group)} : {})});
     }
   }
   return result;

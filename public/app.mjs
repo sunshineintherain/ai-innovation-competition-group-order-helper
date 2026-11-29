@@ -1,4 +1,5 @@
 import { renderImport } from './import.mjs';
+import {sessionFetch, setSessionToken} from './session.mjs';
 
 const main = document.querySelector('#main');
 const notice = document.querySelector('#notice');
@@ -16,9 +17,9 @@ let page = '', parseText = '';
 const view = () => ['board','catalog','controls','request'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'board';
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {cache:'no-store'} : {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const res = await sessionFetch(path, body);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || data.message || 'The request could not be completed.');
+  if (!res.ok) throw Object.assign(new Error(data.error || data.message || 'The request could not be completed.'), {status:res.status});
   return data;
 }
 function notify(message, error = false) {
@@ -50,7 +51,7 @@ function card(group) {
     <div class="match-head"><div><div class="eyebrow">${done ? 'Confirmed group summary' : 'Group recommendation'}</div><h3>${escape(merchant.name)}</h3></div><span class="pill">${done ? '✓ Confirmed' : 'Awaiting confirmation'}</span></div>
     <div class="meta">${merchant.demo ? 'Demo merchant · ' : ''}${escape(merchant.point)} · ${escape(fmtDate(first.date))}</div>
     <div class="group-facts"><div><small>Shared pickup window</small><strong>${escape(group.pickup)}–${escape(group.until)}</strong></div><div><small>Confirm by (MYT)</small><strong>${escape(group.deadline)}</strong></div></div>
-    <div class="offer"><span class="offer-mark" aria-hidden="true">%</span><div><small>${merchant.demo ? 'Simulated offer' : 'Applied offer'}</small><b>${escape(group.offer || 'Shared order fees')}</b>${rules.map(rule => `<small>${money(rule.discount)} off when eligible items reach ${money(rule.threshold)} · cap ${money(rule.cap ?? rule.discount)}</small>`).join('')}</div></div>
+    <div class="offer"><span class="offer-mark" aria-hidden="true">%</span><div><small>${merchant.demo ? 'Simulated offer' : 'Applied offer'}</small><b>${escape(group.offer || 'Shared order fees')}</b>${rules.map(rule => `<small>${rule.type==='fee-waiver'?'Order fee waived':money(rule.discount)+' off'} when eligible items reach ${money(rule.threshold)}${rule.type==='fee-waiver'?'':' · cap '+money(rule.cap ?? rule.discount)}</small>`).join('')}</div></div>
     <div class="table-wrap"><table><caption class="sr">Price comparison in Malaysian ringgit</caption><thead><tr><th>Member</th><th>Best solo</th><th>Group pay</th><th>Saved</th></tr></thead><tbody>${group.rows.map(row => `<tr><th>${escape(lookupRequest(row.id).alias)}${done ? `<small class="line-item">${escape(lookupRequest(row.id).qty)} × ${escape(itemName(merchant,lookupRequest(row.id).item))}</small>` : ''}</th><td>${row.solo==null?'Below minimum':money(row.solo)}</td><td>${money(row.pay)}</td><td class="positive">${money(row.saving)}</td></tr>`).join('')}<tr class="total"><th>Total</th><td>${money(group.saving==null?null:group.total+group.saving)}</td><td>${money(group.total)}</td><td>${money(group.saving)}</td></tr></tbody></table></div>
     <p class="reason">${escape(group.reason)}</p>
     <details><summary>How the split works</summary><p>Each member’s solo price includes their best eligible discount and order fee. The group total is shared in proportion to item subtotals. Remaining sen go to the largest fractional shares, with request ID breaking ties.</p></details>
@@ -160,6 +161,11 @@ async function refresh() {
     state = next;
     if ((page === '' || page === 'board') && changed) render();
   } catch(e) {
+    if (e.status===401 || e.status===403) {
+      if (e.status===401) setSessionToken(null);
+      location.replace('/#admin');
+      return;
+    }
     if (!state) main.innerHTML = '<div class="empty"><h2>The board could not open</h2><p>Check the local server and reload this page.</p></div>';
     notify(e.message,true);
   }

@@ -1,0 +1,70 @@
+[
+  {
+    "id": "evening-tea",
+    "name": "暮色茶铺",
+    "demo": true,
+    "point": "暮色茶铺取货柜台",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 15,
+    "pickupSlots": ["18:00", "18:30", "19:00"],
+    "fee": 0,
+    "minimumSubtotal": 2000,
+    "items": [
+      {"id": "milk-tea", "name": "经典奶茶", "price": 600, "stock": 60, "category": "奶茶"},
+      {"id": "tea-jelly", "name": "茶冻", "price": 200, "stock": 30, "category": "小食"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "courtyard-tea",
+    "name": "庭院茶屋",
+    "demo": true,
+    "point": "庭院茶屋取货柜台",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 10,
+    "pickupSlots": ["18:30", "19:00"],
+    "fee": 300,
+    "items": [
+      {"id": "milk-tea", "name": "乌龙奶茶", "price": 650, "stock": 60, "category": "奶茶"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "library-milk-tea",
+    "name": "图书馆茶摊",
+    "demo": true,
+    "point": "图书馆入口茶摊",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:15",
+    "prep": 10,
+    "pickupSlots": ["19:00", "19:30"],
+    "fee": 200,
+    "items": [
+      {"id": "milk-tea", "name": "经典奶茶", "price": 700, "stock": 30, "category": "奶茶"},
+      {"id": "sugar-free", "name": "无糖红茶奶茶", "price": 750, "stock": 30, "category": "奶茶"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "residence-milk-tea",
+    "name": "宿舍茶摊",
+    "demo": true,
+    "point": "宿舍服务台茶摊",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:15",
+    "prep": 10,
+    "pickupSlots": ["19:00", "19:30"],
+    "fee": 200,
+    "items": [
+      {"id": "milk-tea", "name": "焙香奶茶", "price": 800, "stock": 30, "category": "奶茶"},
+      {"id": "sugar-free", "name": "无糖茉莉奶茶", "price": 850, "stock": 30, "category": "奶茶"}
+    ],
+    "offers": []
+  }
+]

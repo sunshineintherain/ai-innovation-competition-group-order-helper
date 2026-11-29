@@ -33,7 +33,9 @@ export function mountAdmin(main,{api,esc,notify,busy,button,option,board,admin,i
   }
   function renderProviders(){
     const active=state.providers.find(p=>p.id===state.activeId);
-    find('#active-model').textContent=active?'当前 Agent 使用云端模型 · '+active.name:'当前 Agent 使用离线解析';
+    const assistant=state.providers.find(p=>p.id===state.assistantProviderId);
+    find('#active-model').textContent=(active?'需求解析 · '+active.name:'需求解析 · 离线')+
+      (assistant?'　拼单对话 · '+assistant.name:'　拼单对话 · 快捷选项');
     find('#offline').hidden=!active;
     find('#providers').innerHTML=state.providers.map(p=>`<article class="provider" data-id="${esc(p.id)}">
     <b>${esc(p.name)}</b> <span class="pill">${p.id===state.activeId?'使用中':p.enabled?'已启用':'已停用'}</span>
@@ -159,3 +161,4 @@ export function mountAdmin(main,{api,esc,notify,busy,button,option,board,admin,i
   };
   editProvider(null);renderProviders();loadDraft();renderHistory();
 }
+
