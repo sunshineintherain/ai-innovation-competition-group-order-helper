@@ -5,21 +5,15 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const assert=require('node:assert/strict');
-function getBrowser(){
-  const bundled=path.resolve(path.dirname(process.execPath),'../node_modules/playwright');
-  for(const name of ['playwright',bundled,path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')]){
-    try{return require(name).chromium;}catch(e){if(e.code!=='MODULE_NOT_FOUND') throw e;}
-  }
-  throw Error('Install Playwright or use the bundled workspace runtime.');
-}
+const {createTestAdmin, launchBrowser, openDemo}=require('./browser-members.cjs');
 async function run(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'campus-e2e-'));
+  const admin=createTestAdmin(path.join(dir,'state.json'));
   const proc=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',CAMPUS_STATE:path.join(dir,'state.json')},stdio:['ignore','pipe','inherit']});
   let browser;
   try {
     const [message]=await once(proc.stdout,'data');const url=message.toString().trim().split(' ').at(-1);
-    const executablePath=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>p&&fs.existsSync(p));
-    browser=await getBrowser().launch({executablePath,headless:true});
+    browser=await launchBrowser();
     for(const width of [1366,390]){
       const page=await browser.newPage({viewport:{width,height:880},locale:'en-GB'});
       page.setDefaultTimeout(6000);
@@ -32,7 +26,7 @@ async function run(){
         assert.equal(overflow,false,'Viewport overflow on '+name);
         assert.doesNotMatch(await page.locator('body').innerText(),/[\u3400-\u9fff]/);
       }
-      await page.goto(url);
+      await openDemo(page,url,admin);
       await link('Demo controls');await click('Reset demo');
       const card=page.getByRole('article',{name:'Proposed group'});
       await card.waitFor();

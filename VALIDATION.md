@@ -1,5 +1,19 @@
-# Validation record
+# 验收记录
 
+本轮在 Windows、Node.js 24.22.1 和无头 Chrome 上执行。使用临时数据目录、本机模拟模型、一个管理员和两个独立普通账号。双账号输入与预期金额见 [README](README.md#可复制的演示输入)。
+
+原有功能包括普通账号隔离、自动配对与页面轮询、分别确认、编辑与撤回重算、版本发布与回退，以及基于菜单的解析和定价。本轮增加了跨午夜核对、可直接试跑的新版内置提示词和三类演示商户，并验证了两个不同菜单项也能成团。
+
+| 执行命令 | 实测结果 |
+| --- | --- |
+| `node --test test/*.test.mjs` | 39 项通过，0 失败、0 跳过。覆盖拒配与越权、三种计价规则、马来西亚午夜、历史日期、模型异常、提示词迁移与回退。 |
+| `node test/browser-members.cjs` | 通过。两普通账号用不同原文、不同菜品和不同取餐时段调用模拟模型；自动看到 12:40–12:50 的同一方案，分别确认。验证了表单日期保护、起送不可比较的节省、重启和错误重试。 |
+| `node test/browser.cjs` | 管理员英文演示在 1366 和 390 像素宽度下通过。 |
+| `node test/browser-import.cjs` | 导入目录、修复不完整条款、改价后的旧确认失效，以及新方案分别确认均通过。 |
+
+真实 DeepSeek 已用本机保存的密钥通过官方接口连通测试，并成功解析两条 Fern Table 演示输入，核对菜品 ID、数量、时段、每份与整单预算。将实际响应交给隔离的内存匹配引擎后，两个普通成员得到同一方案并分别确认。全量浏览器回归使用模拟模型。待用本机 API Key 执行的项目是在正式浏览器会话中启用 DeepSeek 并复跑完整演示及全部澄清样例。
+
+## 原版英文演示的历史验收记录
 Verified on Windows using Node.js 24.22.3, Playwright and Google Chrome in an English locale. The scenarios below use synthetic catalog and student data. MYT is UTC+8. The demo has a reproducible clock independent of the venue computer's date.
 
 ## Executed checks
@@ -46,4 +60,3 @@ Reset the demo. In Merchant catalog, select **Review terms for Demo Café**. Cha
 | Functionality and technical implementation · 25% | Editable parsing, source-linked catalog decisions, computed activity, API/state tests, browser workflow and README decision rules. |
 | Practical application and potential impact · 20% | Per-member and total net savings, merchant onboarding path, current limits and proposed pilot measures. All reported savings are simulated. |
 | Presentation and demonstration · 15% | Seven English slides, timed ten-minute presenter guide, five-minute Q&A and resettable browser demo. |
-

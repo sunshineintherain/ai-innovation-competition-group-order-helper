@@ -1,0 +1,269 @@
+import {mountAdmin} from './admin.mjs';
+
+const main = document.querySelector('#main');
+const nav = document.querySelector('#nav');
+const account = document.querySelector('#account');
+const notice = document.querySelector('#notice');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const rm = sen => 'RM' + (sen / 100).toFixed(2);
+const savingLabel = sen => sen == null ? '不适用' : rm(sen);
+const button = (name, action, style='') => `<button type="button" class="btn small ${style}" data-do="${action}">${name}</button>`;
+const option = (id, name, selected) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(name)}</option>`;
+let user, board, route, noticeTimer, boardGeneration = 0, pollBusy = false;
+
+function notify(message, error=false) {
+  clearTimeout(noticeTimer);
+  notice.textContent = message;
+  notice.className = error ? 'show error' : 'show';
+  noticeTimer = setTimeout(() => notice.className = '', error ? 9000 : 4000);
+}
+async function api(path, body) {
+  const response = await fetch('/api/' + path, body === undefined ? {cache:'no-store'} :
+    {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && user && path !== 'login') {
+      user = null;
+      authView();
+    }
+    throw Object.assign(Error(data.error || '请求未完成，请重试。'), {serviceDate:data.serviceDate});
+  }
+  return data;
+}
+async function busy(trigger, task) {
+  trigger.disabled = true;
+  try { await task(); } catch (error) { notify(error.message, true); }
+  finally { trigger.disabled = false; }
+}
+function header() {
+  nav.innerHTML = user ? `<a href="#orders" ${route==='board'?'aria-current="page"':''}>我的拼单</a>` +
+    (user.role === 'admin' ? `<a href="#admin" ${route==='admin'?'aria-current="page"':''}>管理后台</a><a href="/demo">目录与演示</a>` : '') : '';
+  account.innerHTML = user ? `<span>${esc(user.name)}</span>` + button('退出','logout') : '';
+}
+account.onclick = e => {
+  if (e.target.closest('[data-do=logout]')) busy(e.target, async () => {
+    await api('logout', {});
+    user = null;
+    history.replaceState(null,'',location.pathname);
+    authView();
+  });
+};
+function authView(register=false) {
+  ++boardGeneration;
+  board = null;
+  route = 'auth'; header();
+  main.innerHTML = `<div class="auth-layout"><section class="auth-hero"><h1>校园拼单</h1>
+    <p>选一家餐厅，写下想吃的菜和取餐时间。找到合适的同学后，就能一起确认优惠和应付金额。</p></section>
+    <section class="panel"><div class="auth-title"><h2>${register?'注册账号':'账号登录'}</h2>
+    ${button(register?'已有账号，去登录':'注册账号','switch')}</div>
+    <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required minlength="2" maxlength="40"></label>
+    <label>密码<input name="password" type="password" autocomplete="${register?'new':'current'}-password" required ${register?'minlength="10"':''} maxlength="128"></label>
+    ${register?'<small>密码至少 10 个字符。</small>':''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div>`;
+  main.querySelector('[data-do=switch]').onclick = () => authView(!register);
+  main.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      await api(register?'register':'login', Object.fromEntries(new FormData(e.target)));
+      user = (await api('me')).user;
+      await openRoute();
+    });
+  };
+}
+async function openRoute() {
+  if (!user) return authView();
+  const generation = ++boardGeneration;
+  route = user.role === 'admin' && location.hash === '#admin' ? 'admin' : 'board';
+  header();
+  main.innerHTML = '<p class="loading">正在读取…</p>';
+  const data = await api('my-board');
+  if (generation !== boardGeneration) return;
+  board = data;
+  if (route === 'admin') {
+    const admin = await api('admin');
+    if (generation === boardGeneration) mountAdmin(main,{api,esc,notify,busy,button,option,board,admin,isCurrent:()=>boardGeneration===generation});
+  } else boardView();
+}
+function menu(id) { return board.merchants.find(m => m.id === id); }
+function clock(shop) { return shop.demo && board.demoNow ? board.demoNow : board.now; }
+function boardView() {
+  main.innerHTML = `<div class="page-head"><h1>我的拼单</h1></div><div class="home-grid">
+  <section class="panel" id="composer"><h2>发布需求</h2><form class="stack" id="intent-form">
+  <label>选择餐厅<select name="merchant" required>${board.merchants.map(m=>option(m.id,m.name)).join('')}</select></label>
+  <div class="menu-note" id="menu"></div>
+  <label>拼单需求<textarea name="text" maxlength="700" placeholder="例如：我想在 Demo Café 拼两份 Lunch Set，今天 12:30 到 12:50 能取，每份预算不超过 RM15。"></textarea></label>
+  <div><p class="statusline" id="service-mode"></p><div class="button-row"><button class="btn solid" type="submit">解析需求</button>
+  ${button('手动填写','manual')}</div></div></form><section id="review" aria-live="polite"></section></section>
+  <section class="panel" id="mine"><h2>请求与方案</h2><div id="orders"></div><small id="sync"></small></section></div>`;
+  const input = main.querySelector('#intent-form');
+  const review = main.querySelector('#review');
+  let editId = null;
+  let revision = 0;
+  let parsedFields = {};
+  let dateConflict = false;
+  const selected = () => menu(input.elements.merchant.value);
+  let pickupDate = selected() ? clock(selected()).slice(0,10) : '';
+  function updateMenu() {
+    const shop = selected();
+    main.querySelector('#menu').innerHTML = shop ? `<p><b>${esc(shop.point)}</b> · ${esc(shop.open)}–${esc(shop.close)} 营业</p>
+      <p>${shop.items.map(i=>esc(i.name)+' '+rm(i.price)).join(' · ')}</p>
+      <p>每单费用 ${rm(shop.fee)}${shop.minimumSubtotal ? ' · 起送商品小计 '+rm(shop.minimumSubtotal) : ''}</p>
+      ${shop.offers.map(o=>`<p>${esc(o.name)} · 合资格商品小计满 ${rm(o.threshold)} 减 ${rm(Math.min(o.discount,o.cap))} · ${o.scope==='group'?'合单适用':o.scope==='solo'?'单点适用':'单点及合单适用'}</p>`).join('')}
+      <p id="pickup-day">取餐日期 · ${esc(pickupDate)} MYT</p>
+      ${shop.demo?`<p>固定演示时间 · ${esc(clock(shop).replace('T',' '))} MYT</p>`:''}` : '当前没有可选餐厅。';
+  }
+  function resetEditor(){
+    editId=null; revision++; parsedFields={}; dateConflict=false; review.replaceChildren(); input.reset();
+    pickupDate=selected()?clock(selected()).slice(0,10):'';
+    input.querySelector('[type=submit]').textContent='解析需求';
+    main.querySelector('#composer h2').textContent='发布需求'; updateMenu();
+  }
+  input.oninput = () => {revision++; parsedFields={}; dateConflict=false; review.replaceChildren();};
+  input.elements.merchant.onchange = () => {
+    if (!editId && selected()) pickupDate=clock(selected()).slice(0,10);
+    updateMenu();
+  };
+  function acceptUpdatedDate(error, enteredFields) {
+    if (!error.serviceDate || editId) return;
+    pickupDate=error.serviceDate;
+    parsedFields={...parsedFields,...enteredFields,earliest:undefined,latest:undefined};
+    updateMenu();
+    if (review.querySelector('form')) showReview(parsedFields);
+  }
+  input.onsubmit = e => {
+    e.preventDefault();
+    if (!input.elements.text.value.trim()) return notify('请先写下需求，或选择手动填写。', true);
+    const token=++revision;
+    busy(e.submitter,async () => {
+      let draft;
+      try {
+        draft = await api('my-parse',{...Object.fromEntries(new FormData(input)),serviceDate:pickupDate,...(editId?{id:editId}:{})});
+      } catch (error) {
+        if (token===revision && input.isConnected) acceptUpdatedDate(error);
+        throw error;
+      }
+      if(token!==revision || !input.isConnected) return;
+      parsedFields=draft.fields;
+      dateConflict=!!draft.dateConflict;
+      showReview(parsedFields,draft);
+      input.querySelector('[type=submit]').textContent='重新解析';
+    });
+  };
+  function showReview(fields={}, draft={mode:'manual'}) {
+    const shop=selected();
+    if (!shop) return;
+    const hint = draft.mode==='cloud' ? '云端模型 · '+(draft.provider || '') : draft.mode==='offline'?'离线解析':'手动填写';
+    const moneyField=(name,label)=>`<label>${label}<input name="${name}" type="number" min="0" max="10000" step=".01" placeholder="不限" value="${fields[name]==null?'':esc((fields[name]/100).toFixed(2))}"></label>`;
+    review.innerHTML=`<form class="subform" id="review-form"><h3>${editId?'修改请求':'核对后发布'}</h3><p class="statusline">本次填写方式 · ${esc(hint)}</p>
+    ${draft.error?`<p class="question" role="alert">${esc(draft.error)}。可重新解析或直接补齐下方字段。</p>`:''}
+    ${draft.questions?.length?`<div class="question"><b>请补充或核对</b><ul>${draft.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ul></div>`:''}
+    ${dateConflict && draft.mode==='manual'?'<p class="question">当前只支持当天取餐。请修改原文中的日期，并重新确认当天的取餐时间。</p>':''}
+    <p class="summary">${esc(shop.name)} · ${esc(shop.point)}</p><div class="fields">
+    <label>菜品<select required name="item">${option('','请选择菜品',fields.item)}${shop.items.map(i=>option(i.id,i.name+' · '+rm(i.price),fields.item)).join('')}</select></label>
+    <label>数量<input required name="qty" type="number" min="1" max="20" step="1" value="${esc(fields.qty??(draft.mode==='manual'?1:''))}"></label>
+    <p class="wide">取餐日期 · <strong>${esc(pickupDate)}</strong> MYT</p>
+    <label>最早取餐<input required name="earliest" type="time" value="${esc(fields.earliest)}"></label>
+    <label>最晚取餐<input required name="latest" type="time" value="${esc(fields.latest)}"></label>
+    ${moneyField('budgetPerItem','每份预算上限（RM）')}${moneyField('budgetTotal','总预算上限（RM）')}${moneyField('minSaving','最低节省金额（RM）')}</div>
+    <div class="form-actions"><button class="btn solid" ${dateConflict?'disabled':''}>${editId?'保存修改':'确认发布'}</button>${button('取消','cancel')}</div></form>`;
+    const form=review.querySelector('form');
+    form.querySelector('[data-do=cancel]').onclick=resetEditor;
+    form.onsubmit=e=>{
+      e.preventDefault();
+      busy(e.submitter,async()=>{
+        const values=Object.fromEntries(new FormData(form));
+        const request={merchant:shop.id,item:values.item,qty:Number(values.qty),serviceDate:pickupDate,
+          earliest:values.earliest,latest:values.latest,text:input.elements.text.value,minSaving:Math.round(Number(values.minSaving)*100)};
+        if(editId) request.id=editId;
+        for(const k of ['budgetPerItem','budgetTotal']) if(values[k]!=='') request[k]=Math.round(Number(values[k])*100);
+        try { await change({type:'save',request}); }
+        catch (error) { if (form.isConnected) acceptUpdatedDate(error,request); throw error; }
+        if (!form.isConnected) return;
+        resetEditor();notify('已保存请求，并重新检查匹配。');
+      });
+    };
+    review.scrollIntoView({block:'nearest'});
+  }
+  input.querySelector('[data-do=manual]').onclick=()=>{revision++;showReview(parsedFields);};
+  async function change(action){
+    const token=++boardGeneration;
+    const updated=await api('my-action',action);
+    if(token!==boardGeneration || !input.isConnected) return;
+    board=updated; renderOrders();
+  }
+  main.querySelector('#orders').onclick=e=>{
+    const trigger=e.target.closest('button[data-do]');
+    if(!trigger) return;
+    const r=board.requests.find(r=>r.id===trigger.closest('[data-request]').dataset.request);
+    if(!r) return;
+    if(trigger.dataset.do==='edit'){
+      revision++;editId=r.id;parsedFields=r;dateConflict=false;pickupDate=r.date;input.elements.merchant.value=r.merchant;input.elements.text.value=r.text||'';
+      main.querySelector('#composer h2').textContent='编辑需求';
+      updateMenu();showReview(r);main.querySelector('#composer').scrollIntoView({block:'start'});
+    }else if(trigger.dataset.do==='withdraw'){
+      if(confirm('撤回这条请求？已有的拼单方案会重新计算。')) busy(trigger,async()=>{
+        await change({type:'withdraw',id:r.id}); if(editId===r.id) resetEditor();notify('已撤回请求。');
+      });
+    }else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
+      await change({type:'confirm',id:r.id,key:trigger.closest('[data-key]').dataset.key});notify('已确认自己的金额和取餐时间。');
+    });
+  };
+  updateMenu();renderOrders();
+}
+const waitingReasons = new Map([
+  ['Waiting for another request at this merchant and pickup point.','正在等同一家餐厅、同一取餐点的同学发布请求。'],
+  ['Your pickup windows do not overlap.','取餐时段没有交集。可调整自己的时段，或继续等待其他同学。'],
+  ['Your pickup window has expired.','这条请求的取餐时间已过。'],
+  ['Waiting for the merchant to accept orders on your pickup date.','待取餐当日餐厅接受下单后重新匹配。'],
+  ['Waiting for the merchant to open.','正在等餐厅开始营业。'],
+  ['The order cutoff has passed.','今天的下单截止时间已过。'],
+  ['Merchant preparation or closing time falls outside your pickup window.','备餐时间或打烊时间与取餐时段冲突。'],
+  ['This group would have no net saving over the best solo prices.','当前组合比各自单点没有更省钱。'],
+  ['The offer has expired. This group would have no net saving.','优惠已过期，当前组合没有节省金额。'],
+  ['Another feasible group was selected for the board.','系统已为其他成员安排了更合适的方案，您的请求会继续匹配。'],
+  ['This item is unavailable.','当前菜单已下架此菜品，请编辑请求。']
+]);
+function renderOrders(){
+  const orders=document.querySelector('#orders');
+  if(!orders) return;
+  document.querySelector('#service-mode').textContent='当前解析服务 · '+board.mode;
+  const html=board.requests.map(r=>{
+    const shop=menu(r.merchant);
+    const group=board.groups.find(g=>g.ids.includes(r.id));
+    const item=shop?.items.find(i=>i.id===r.item);
+    const belowMinimum=item && item.price*r.qty < shop.minimumSubtotal;
+    const terms=[r.budgetPerItem!=null?'每份上限 '+rm(r.budgetPerItem):'',r.budgetTotal!=null?'总预算 '+rm(r.budgetTotal):'',r.minSaving?'至少节省 '+rm(r.minSaving):''].filter(Boolean);
+    return `<article class="own-card" data-request="${esc(r.id)}"><h3>${esc(shop?.name)}</h3>
+    <p>${esc(item?.name)} × ${esc(r.qty)}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
+    ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(item.price*r.qty)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
+    ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
+    ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
+    <div class="button-row">${button('编辑请求','edit')}${button('撤回请求','withdraw')}</div></article>`;
+  }).join('')||'<p class="muted">还没有发布请求。发布后可在这里查看匹配进展。</p>';
+  if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
+  document.querySelector('#sync').textContent='页面会自动更新拼单状态。';
+}
+function proposal(g,r){
+  const own=g.rows.find(row=>row.id===r.id);
+  return `<section class="match" data-key="${esc(g.key)}"><h3>${g.status==='complete'?'全员已确认':'拼单方案'}</h3>
+    <p>共同取餐 <b>${esc(g.pickup)}–${esc(g.until)}</b> · ${esc(r.point)}<br><small>请在 ${esc(g.deadline)} 前确认 · ${esc(g.offer)}</small></p>
+    <div class="group-facts"><div><small>我应付</small><strong>${rm(own.pay)}</strong></div><div><small>我预计节省</small><strong>${savingLabel(own.saving)}</strong></div></div>
+    ${g.saving==null?`<p class="meta">${own.solo==null?'我单点未达起送金额。':''} 合单已达到起送金额，单点不可行的成员没有可比较的节省金额。</p>`:''}
+    <div class="table-wrap"><table><thead><tr><th scope="col">成员</th><th scope="col">应付</th><th scope="col">节省</th><th scope="col">确认</th></tr></thead><tbody>
+    ${g.rows.map(row=>`<tr><th scope="row">${row.id===r.id?'我':esc(row.alias||'拼单成员')}
+    <small class="line-item">${esc(menu(r.merchant)?.items.find(i=>i.id===row.item)?.name)} × ${esc(row.qty)}</small></th>
+    <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`).join('')}
+    </tbody><tfoot><tr class="total"><th scope="row">合计</th><td>${rm(g.total)}</td><td>${savingLabel(g.saving)}</td><td></td></tr></tfoot>
+    </table></div>${g.confirmed.includes(r.id)?'':button('确认我的方案','confirm','solid')}</section>`;
+}
+setInterval(async()=>{
+  if(!user || route!=='board' || !document.querySelector('#orders') || pollBusy || document.hidden) return;
+  const generation=boardGeneration;
+  pollBusy=true;
+  try {
+    const next=await api('my-board');
+    if(generation===boardGeneration){board=next;renderOrders();}
+  } catch {const sync=document.querySelector('#sync');if(sync)sync.textContent='更新暂时失败，正在重试…';}
+  finally {pollBusy=false;}
+},3000);
+window.addEventListener('hashchange',()=>openRoute().catch(e=>notify(e.message,true)));
+try {user=(await api('me')).user;await openRoute();} catch(error){notify(error.message,true);}

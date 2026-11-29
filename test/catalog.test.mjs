@@ -6,6 +6,15 @@ import {validateCatalog} from '../catalog.mjs';
 const fixture = name => JSON.parse(readFileSync(new URL('../fixtures/' + name + '.json', import.meta.url), 'utf8'));
 const paths = raw => validateCatalog(raw).issues.map(x => x.path);
 
+test('minimum merchandise subtotal is optional and independently validated in sen', () => {
+  const [discount,fees,minimum]=fixture('group-demos');
+  for (const shop of [discount,fees,minimum]) assert.deepEqual(paths(shop),[]);
+  for (const value of [-1,0.5,'2000',null,1000001]) {
+    assert.deepEqual(paths({...minimum,minimumSubtotal:value}),['$.minimumSubtotal']);
+  }
+  assert.equal(validateCatalog({...minimum,minimumSubtotal:0}).merchant.minimumSubtotal,0);
+});
+
 test('demo and public sources share validation and remain distinguishable', () => {
   const demo = fixture('demo');
   const imported = validateCatalog(demo);

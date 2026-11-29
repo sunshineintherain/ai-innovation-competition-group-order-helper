@@ -1,0 +1,88 @@
+import {randomUUID} from 'node:crypto';
+import {seed, tick, transact, localNow, demoNow} from './board.mjs';
+import {differentPickupDay, todayOnly} from './intent.mjs';
+
+const modes = ['demo', 'live'];
+
+export function initialBoard(legacyState = seed()) {
+  // Import reviewed menus only. The legacy aliases have no verified account owner.
+  return Object.fromEntries(modes.map(mode => [mode, {
+    mode, now: mode === 'demo' ? demoNow : localNow(),
+    directories: {[mode]: structuredClone(legacyState.directories[mode]), [mode === 'demo' ? 'live' : 'demo']: []},
+    requests: [], groups: [], waiting: {}, activity: [], version: randomUUID(),
+  }]));
+}
+
+export function syncMemberCatalog(board, merchant) {
+  const target = merchant.demo ? board.demo : board.live;
+  transact(target, {type: 'catalog', raw: merchant});
+}
+
+export function advanceMember(board, now) {
+  return tick(board.live, now);
+}
+
+function ownRequest(board, user, id) {
+  for (const mode of modes) {
+    const request = board[mode].requests.find(r => r.id === id);
+    if (request?.owner === user.id) return board[mode];
+  }
+  throw Object.assign(Error('只能操作自己的拼单请求。'), {status: 403});
+}
+
+export function memberPickup(board, user, input, {parsing = false} = {}) {
+  const source = input.id == null ? null : ownRequest(board, user, input.id);
+  const previous = source?.requests.find(r => r.id === input.id);
+  const target = modes.map(mode => board[mode]).find(s =>
+    s.directories[s.mode].some(m => m.id === input.merchant));
+  if (!target) throw Error('请选择目录中的餐厅。');
+  const date = previous?.date ?? target.now.slice(0,10);
+  const observed = input.serviceDate ?? input.date;
+  if (observed != null && observed !== date) {
+    throw Object.assign(Error('取餐日期需要重新核对。请确认页面所示日期与取餐时间后再提交。'), {status:409, serviceDate:date});
+  }
+  if (input.date != null && input.date !== date) throw Error('不能更改取餐日期。');
+  if (!parsing && input.text !== previous?.text && differentPickupDay(input.text, date)) throw Error(todayOnly);
+  return {source, target, date};
+}
+
+export function memberAction(board, user, action) {
+  if (action?.type === 'save') {
+    const input = action.request;
+    if (!input || typeof input !== 'object') throw Error('请填写拼单请求。');
+    const {source, target, date} = memberPickup(board, user, input);
+    const id = source ? input.id : randomUUID();
+    transact(target, {type: 'save', request: {...input, id, date}}, user);
+    if (source && source !== target) transact(source, {type: 'withdraw', id});
+  } else if (action?.type === 'withdraw' || action?.type === 'confirm') {
+    const source = ownRequest(board, user, action.id);
+    transact(source, action);
+  } else {
+    throw Error('未知的拼单操作。');
+  }
+  return memberView(board, user);
+}
+
+export function memberView(board, user) {
+  const result = {now: board.live.now, demoNow: board.demo.now, merchants: [], requests: [], groups: [], waiting: {}};
+  for (const mode of modes) {
+    const s = board[mode];
+    result.merchants.push(...s.directories[mode]);
+    const own = new Set();
+    for (const {owner, ...request} of s.requests) {
+      if (owner !== user.id) continue;
+      own.add(request.id);
+      result.requests.push(request);
+      if (s.waiting[request.id]) result.waiting[request.id] = s.waiting[request.id];
+    }
+    for (const {terms, ...group} of s.groups) {
+      if (!group.ids.some(id => own.has(id))) continue;
+      const rows = group.rows.map(row => {
+        const {alias, item, qty} = s.requests.find(r => r.id === row.id);
+        return {...row, alias, item, qty};
+      });
+      result.groups.push({...group, rows});
+    }
+  }
+  return result;
+}

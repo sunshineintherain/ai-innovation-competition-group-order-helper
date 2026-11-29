@@ -5,12 +5,13 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
 const {once} = require('node:events');
-const {chromium} = require('playwright');
+const {createTestAdmin, launchBrowser, openDemo} = require('./browser-members.cjs');
 
 async function run() {
   const root = path.resolve(__dirname, '..');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'campus-import-'));
   const stateFile = path.join(temp, 'state.json');
+  const admin = createTestAdmin(stateFile);
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd:root, windowsHide:true,
     env:{...process.env, PORT:'0', CAMPUS_STATE:stateFile, CAMPUS_MODEL:''},
@@ -21,11 +22,11 @@ async function run() {
     const [startup] = await once(child.stdout, 'data');
     const url = String(startup).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     assert.ok(url, 'Server announced an ephemeral local URL');
-    browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome', headless:true});
+    browser = await launchBrowser();
     const page = await browser.newPage({viewport:{width:1100,height:820}, locale:'en-MY'});
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
-    await page.goto(url);
+    await openDemo(page,url,admin);
     const card = page.locator('article[aria-label="Proposed group"]');
     await card.waitFor();
     const cells = async alias => card.getByRole('row', {name:new RegExp('^' + alias + ' ')}).getByRole('cell').allTextContents();
@@ -90,8 +91,7 @@ async function run() {
       child.kill();
       await exited;
     }
-    if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
-    fs.rmdirSync(temp);
+    fs.rmSync(temp,{recursive:true,force:true});
   }
 }
 run().catch(err => {console.error(err.message); process.exitCode = 1;});

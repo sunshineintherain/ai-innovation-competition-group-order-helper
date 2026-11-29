@@ -97,6 +97,7 @@ export function renderImport(container, state, act) {
     entry(result, 'Counter pickup at ' + m.point, '$.point');
     entry(result, 'Open ' + m.open + '–' + m.close + ' · order by ' + m.cutoff + ' · preparation ' + m.prep + ' min', '$.open · $.close · $.cutoff · $.prep');
     entry(result, 'Fee per order ' + rm(m.fee), '$.fee');
+    if (m.minimumSubtotal != null) entry(result, 'Minimum merchandise subtotal ' + rm(m.minimumSubtotal), '$.minimumSubtotal');
     m.items.forEach((item,i) => entry(result, item.name + ' · ' + rm(item.price), '$.items[' + i + '].name · $.items[' + i + '].price'));
     m.offers.forEach((o,i) => {
       const base = '$.offers[' + i + ']';

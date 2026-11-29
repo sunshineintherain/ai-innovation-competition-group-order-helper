@@ -66,6 +66,9 @@ function stackDiscount(rules, lines) {
 }
 
 function quote(merchant, lines, now) {
+  const subtotal = sum(lines.map(line => line.amount));
+  const minimumShortfall = Math.max(0, (merchant.minimumSubtotal ?? 0) - subtotal);
+  if (minimumShortfall) return {minimumShortfall};
   const scope = lines.length === 1 ? 'solo' : 'group';
   const applicable = merchant.offers.filter(offer => offer.scope === 'any' || offer.scope === scope);
   const active = applicable.filter(offer => offer.start <= now && now <= offer.end);
@@ -90,7 +93,7 @@ function quote(merchant, lines, now) {
     if (stack.value > best.value) best = stack;
   }
   return {
-    total: sum(lines.map(line => line.amount)) - best.value + merchant.fee,
+    total: subtotal - best.value + merchant.fee,
     offers: best.offers,
     shortfall,
     expired: applicable.length > 0 && applicable.every(offer => offer.end < now),
@@ -117,21 +120,23 @@ function inspect(request, merchant, now) {
 }
 
 function plan(candidates, size) {
-  const memo = new Map([[0, {saving: 0, groups: [], times: []}]]);
+  const memo = new Map([[0, {enabled: 0, saving: 0, groups: [], times: []}]]);
   function best(mask) {
     if (memo.has(mask)) return memo.get(mask);
     const bit = mask & -mask;
     let winner = best(mask ^ bit);
     for (let rest = mask ^ bit; rest; rest = (rest - 1) & (mask ^ bit)) {
       const key = rest | bit;
-      const group = candidates.get(key);
-      if (!group) continue;
+      const candidate = candidates.get(key);
+      if (!candidate) continue;
+      const {group, enabled, comparableSaving} = candidate;
       const others = best(mask ^ key);
-      const saving = group.saving + others.saving;
-      if (saving < winner.saving) continue;
+      const enabledTotal = enabled + others.enabled;
+      const saving = comparableSaving + others.saving;
+      if (enabledTotal < winner.enabled || (enabledTotal === winner.enabled && saving < winner.saving)) continue;
       const times = [...others.times, group.pickup].sort();
-      if (saving === winner.saving && times.join(',') >= winner.times.join(',')) continue;
-      winner = {saving, groups: [group, ...others.groups], times};
+      if (enabledTotal === winner.enabled && saving === winner.saving && times.join(',') >= winner.times.join(',')) continue;
+      winner = {enabled: enabledTotal, saving, groups: [group, ...others.groups], times};
     }
     memo.set(mask, winner);
     return winner;
@@ -166,6 +171,8 @@ export function evaluate({merchants, requests, now}) {
     for (let mask = 1; mask < (1 << pool.length); mask++) {
       if ((mask & (mask - 1)) === 0) continue;
       const lines = pool.filter((_, i) => mask & (1 << i));
+      const owners = lines.map(line => line.owner).filter(Boolean);
+      if (new Set(owners).size !== owners.length) continue;
       const from = Math.max(...lines.map(line => line.from));
       const to = Math.min(...lines.map(line => line.to));
       checked++;
@@ -176,18 +183,33 @@ export function evaluate({merchants, requests, now}) {
       }
       priced++;
       const bill = quote(merchant, lines, now);
+      if (bill.minimumShortfall) {
+        note(lines, 3, '合单商品小计还差 '+rm(bill.minimumShortfall)+' 才达到最低起送金额。');
+        continue;
+      }
       const payments = allocate(bill.total, lines);
       const rows = lines.map((line, i) => ({
-        id: line.id, solo: line.solo.total, pay: payments[i], saving: line.solo.total - payments[i],
+        id: line.id, solo: line.solo.total ?? null, pay: payments[i],
+        saving: line.solo.minimumShortfall ? null : line.solo.total - payments[i],
       }));
-      const saving = sum(rows.map(row => row.saving));
-      const losing = rows.find(row => row.saving < 0);
-      const under = rows.find((row, i) => row.saving < lines[i].minSaving);
-      if (losing || under || saving <= 0) {
+      const enabled = rows.filter(row => row.solo === null).length;
+      const comparableSaving = sum(rows.map(row => row.saving ?? 0));
+      const overBudget = lines.some((line, i) =>
+        (line.budgetTotal != null && payments[i] > line.budgetTotal) ||
+        (line.budgetPerItem != null && payments[i] > line.budgetPerItem * line.qty));
+      if (overBudget) {
+        note(lines, 5, '分摊后的应付金额超过成员预算。');
+        continue;
+      }
+      const losing = rows.find(row => row.saving !== null && row.saving < 0);
+      const under = rows.find((row, i) => (row.saving ?? 0) < lines[i].minSaving);
+      if (losing || under || (!enabled && comparableSaving <= 0)) {
         if (losing) {
           const index = rows.indexOf(losing);
           note(lines, 5, `${lines[index].alias} would pay ${rm(-losing.saving)} more than ordering alone.`);
-        } else if (under && saving > 0) {
+        } else if (under?.saving === null) {
+          note(lines, 4, '有成员的单点金额低于起送门槛，无法核算其要求的最低节省金额。');
+        } else if (under && (enabled || comparableSaving > 0)) {
           note(lines, 4, `The split falls below ${lines[rows.indexOf(under)].alias}'s minimum saving.`);
         } else if (Number.isFinite(bill.shortfall)) {
           note(lines, 3 + 1 / (1 + bill.shortfall), `${rm(bill.shortfall)} more in eligible items would unlock an offer.`);
@@ -199,11 +221,13 @@ export function evaluate({merchants, requests, now}) {
       const pickup = clock(from);
       const deadline = Math.min(minute(merchant.cutoff), from - merchant.prep, ...bill.offers
         .filter(offer => offer.end.slice(0,10) === now.slice(0,10)).map(offer => minute(offer.end.slice(11))));
-      const offer = bill.offers.map(offer => offer.name).join(' + ') || 'Shared order fee';
-      candidates.set(mask, {ids: rows.map(row => row.id), pickup, until: clock(to), deadline: clock(deadline),
-        offer, offerIds: bill.offers.map(rule => rule.id), total: bill.total, saving, rows,
-        reason: `All ${lines.length} can collect at ${pickup} and together save ${rm(saving)} against their best solo prices.`});
-      note(lines, 6, 'Another feasible group was selected for the board’s best total saving and pickup time.');
+      const offer = bill.offers.map(offer => offer.name).join(' + ') || (enabled ? '达到最低起送金额' : 'Shared order fee');
+      const group = {ids: rows.map(row => row.id), pickup, until: clock(to), deadline: clock(deadline),
+        offer, offerIds: bill.offers.map(rule => rule.id), total: bill.total, saving: enabled ? null : comparableSaving, rows,
+        reason: enabled ? `合单达到 ${rm(merchant.minimumSubtotal)} 起送门槛，${enabled} 位成员单点无法起送。`
+          : `All ${lines.length} can collect at ${pickup} and together save ${rm(comparableSaving)} against their best solo prices.`};
+      candidates.set(mask, {group, enabled, comparableSaving});
+      note(lines, 6, 'Another feasible group was selected for the board.');
     }
     const selected = plan(candidates, pool.length);
     groups.push(...selected);
@@ -213,6 +237,6 @@ export function evaluate({merchants, requests, now}) {
   if (checked) activity.push(`Checked ${checked} candidate combination${checked === 1 ? '' : 's'} for a common pickup window.`);
   if (conflicting) activity.push(`Excluded ${conflicting} combination${conflicting === 1 ? '' : 's'} with incompatible pickup times.`);
   if (priced) activity.push(`Compared ${priced} shared quote${priced === 1 ? '' : 's'} with the best solo prices, including fees.`);
-  for (const group of groups) activity.push(`Proposed ${group.ids.length} members at ${group.pickup} with ${group.offer} and ${rm(group.saving)} net savings.`);
+  for (const group of groups) activity.push(`Proposed ${group.ids.length} members at ${group.pickup}. ${group.reason}`);
   return {groups, waiting, activity};
 }

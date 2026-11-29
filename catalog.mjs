@@ -1,5 +1,5 @@
 const fields = {
-  merchant: ['id', 'name', 'demo', 'point', 'open', 'close', 'cutoff', 'prep', 'fee', 'items', 'offers'],
+  merchant: ['id', 'name', 'demo', 'point', 'open', 'close', 'cutoff', 'prep', 'fee', 'minimumSubtotal', 'items', 'offers'],
   item: ['id', 'name', 'price'],
   offer: ['id', 'name', 'scope', 'thresholdBasis', 'threshold', 'discount', 'cap', 'eligible', 'start', 'end', 'stack'],
 };
@@ -57,6 +57,7 @@ export function validateCatalog(raw) {
   if (raw.cutoff < raw.open || raw.cutoff > raw.close) issue('$.cutoff', 'Place the order cutoff within opening hours.');
   if (!Number.isInteger(raw.prep) || raw.prep < 0 || raw.prep > 1439) issue('$.prep', 'Enter preparation time in whole minutes from 0 to 1439.');
   amount(raw.fee, '$.fee');
+  if (Object.hasOwn(raw, 'minimumSubtotal')) amount(raw.minimumSubtotal, '$.minimumSubtotal');
   const items = new Set();
   if (list(raw.items, '$.items', 1, 100)) raw.items.forEach((item, i) => {
     const p = '$.items[' + i + ']';

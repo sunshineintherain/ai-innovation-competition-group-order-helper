@@ -4,18 +4,29 @@ import {validateCatalog} from './catalog.mjs';
 import {evaluate} from './engine.mjs';
 import {aliases} from './intent.mjs';
 
-export const localNow = () => new Date(Date.now()+8*3600000).toISOString().slice(0,16);
+export const localNow = (at = Date.now()) => new Date(at+8*3600000).toISOString().slice(0,16);
+export const demoNow = '2026-12-01T12:10';
 const dateOk = s => typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s+'T00:00:00Z')) && new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const timeOk = s => typeof s==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const uint = (v,max) => Number.isSafeInteger(v) && v>=0 && v<=max;
 function requireValue(condition,message) {if(!condition) throw Error(message);}
 function log(s,line){s.activity=[line,...s.activity].slice(0,32);}
-export function seed(previous) {
-  const raw=JSON.parse(readFileSync(new URL('./fixtures/demo.json',import.meta.url)));
+function demoMerchant(raw) {
   const {merchant,issues}=validateCatalog(raw);
   if(!merchant) throw Error('Invalid demo fixture: '+JSON.stringify(issues));
+  return merchant;
+}
+const groupDemos = JSON.parse(readFileSync(new URL('./fixtures/group-demos.json',import.meta.url))).map(demoMerchant);
+export function addGroupDemos(s, live = s.directories.live) {
+  const added = groupDemos.filter(shop => ![...s.directories.demo, ...live].some(m => m.id === shop.id));
+  s.directories.demo.push(...structuredClone(added));
+  return added.length > 0;
+}
+export function seed(previous) {
+  const merchant=demoMerchant(JSON.parse(readFileSync(new URL('./fixtures/demo.json',import.meta.url))));
   const base={merchant:merchant.id,qty:1,point:merchant.point,date:'2026-12-01',minSaving:0};
-  const s={mode:'demo',now:'2026-12-01T12:10',directories:{demo:[merchant],live:previous?.directories.live||[]},requests:[{...base,id:'a',alias:'Aster',item:'lunch',earliest:'12:20',latest:'12:50'},{...base,id:'b',alias:'Birch',item:'bowl',earliest:'12:35',latest:'13:00'}],groups:[],waiting:{},activity:[],version:randomUUID()};
+  const s={mode:'demo',now:demoNow,directories:{demo:[merchant],live:previous?.directories.live||[]},requests:[{...base,id:'a',alias:'Aster',item:'lunch',earliest:'12:20',latest:'12:50'},{...base,id:'b',alias:'Birch',item:'bowl',earliest:'12:35',latest:'13:00'}],groups:[],waiting:{},activity:[],version:randomUUID()};
+  addGroupDemos(s);
   s.savedLive=previous?.mode==='live' ? {requests:previous.requests,groups:previous.groups,activity:previous.activity} : previous?.savedLive;
   refresh(s,'Loaded two fictional lunch requests.');
   return s;
@@ -42,26 +53,40 @@ function refresh(s,event,invalid=new Set()){
   log(s,event);
   s.version=randomUUID();
 }
-export function tick(s){
-  if(s.mode==='live' && s.now!==localNow()){s.now=localNow();refresh(s,'Rechecked the board at '+s.now.slice(11)+' MYT.');return true;}
+export function tick(s, now=localNow()){
+  if(s.mode==='live' && s.now!==now){s.now=now;refresh(s,'Rechecked the board at '+s.now.slice(11)+' MYT.');return true;}
   return false;
 }
-function cleanRequest(s,input){
+function cleanRequest(s,input,actor){
   requireValue(input && typeof input==='object','Enter a lunch request.');
   const r=Object.fromEntries(['id','alias','merchant','item','qty','point','date','earliest','latest','minSaving'].map(k=>[k,input[k]]));
   const merchant=s.directories[s.mode].find(m=>m.id===r.merchant);
   requireValue(typeof r.id==='string' && /^[a-zA-Z0-9-]{1,64}$/.test(r.id) && !Object.hasOwn(Object.prototype,r.id),'Invalid request identifier.');
-  requireValue(aliases.includes(r.alias),'Choose a fictional alias from the list.');
-  requireValue(!s.requests.some(other=>other.alias===r.alias && other.id!==r.id),'This alias already has a request. Edit that request or choose another alias.');
+  if(actor){
+    r.alias=actor.name;
+    r.owner=actor.id;
+    r.point=merchant?.point;
+    r.minSaving=input.minSaving??0;
+    for(const field of ['budgetPerItem','budgetTotal']){
+      if(input[field]==null) continue;
+      requireValue(uint(input[field],1000000),'预算必须是 0 至 RM10,000 的有效金额。');
+      r[field]=input[field];
+    }
+    requireValue(input.text==null || (typeof input.text==='string' && input.text.length<=2000),'需求原文最多 2000 个字符。');
+    r.text=input.text??'';
+  }else{
+    requireValue(aliases.includes(r.alias),'Choose a fictional alias from the list.');
+    requireValue(!s.requests.some(other=>other.alias===r.alias && other.id!==r.id),'This alias already has a request. Edit that request or choose another alias.');
+  }
   requireValue(merchant?.items.some(i=>i.id===r.item),'Select a listed merchant and item.');
   requireValue(r.point===merchant.point,'Select the listed public pickup point.');
   requireValue(uint(r.qty,20) && r.qty>0,'Quantity must be between 1 and 20.');
   requireValue(uint(r.minSaving,1000000),'Enter a non-negative minimum saving up to RM10,000.');
-  requireValue(dateOk(r.date)&&r.date>=s.now.slice(0,10),'Choose today or a future pickup date.');
+  requireValue(dateOk(r.date) && (actor || r.date>=s.now.slice(0,10)),'Choose a valid pickup date.');
   requireValue(timeOk(r.earliest)&&timeOk(r.latest)&&r.earliest<=r.latest,'Enter a valid pickup window in time order.');
   return r;
 }
-export function transact(s,a){
+export function transact(s,a,actor){
   switch(a.type){
     case 'reset': return seed(s);
     case 'live': {
@@ -92,10 +117,10 @@ export function transact(s,a){
       refresh(s,'Activated reviewed catalog for '+merchant.name+'.',affected);break;
     }
     case 'save':{
-      const request=cleanRequest(s,a.request);
+      const request=cleanRequest(s,a.request,actor);
       const index=s.requests.findIndex(r=>r.id===request.id);
       if(index<0){requireValue(s.requests.length<12,'The board supports 12 active requests.');s.requests.push(request);}
-      else if(Object.keys(request).every(k=>s.requests[index][k]===request[k])) return s;
+      else if(Object.keys(request).length===Object.keys(s.requests[index]).length && Object.keys(request).every(k=>s.requests[index][k]===request[k])) return s;
       else s.requests[index]=request;
       refresh(s,'Checked '+request.alias+'’s '+(index<0?'new':'updated')+' request.',new Set([request.id]));break;
     }

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "fern-table",
+    "name": "Fern Table",
+    "point": "Fern Table counter",
+    "fee": 0,
+    "items": [
+      {
+        "id": "chicken-rice",
+        "name": "Ginger Chicken Rice",
+        "price": 1200
+      },
+      {
+        "id": "tofu-bowl",
+        "name": "Sesame Tofu Bowl",
+        "price": 800
+      },
+      {
+        "id": "corn-noodles",
+        "name": "Sweet Corn Noodles",
+        "price": 700
+      }
+    ],
+    "offers": [
+      {
+        "id": "fern-five",
+        "name": "RM5 off RM20",
+        "scope": "any",
+        "thresholdBasis": "eligible-subtotal",
+        "threshold": 2000,
+        "discount": 500,
+        "cap": 500,
+        "eligible": [
+          "chicken-rice",
+          "tofu-bowl",
+          "corn-noodles"
+        ],
+        "start": "2026-12-01T10:00",
+        "end": "2026-12-01T14:00",
+        "stack": false
+      }
+    ],
+    "demo": true,
+    "open": "10:00",
+    "close": "14:00",
+    "cutoff": "13:40",
+    "prep": 10
+  },
+  {
+    "id": "orbit-kitchen",
+    "name": "Orbit Kitchen",
+    "point": "East Hall delivery desk",
+    "fee": 500,
+    "items": [
+      {
+        "id": "pepper-wrap",
+        "name": "Black Pepper Wrap",
+        "price": 1200
+      },
+      {
+        "id": "pumpkin-rice",
+        "name": "Roasted Pumpkin Rice",
+        "price": 800
+      }
+    ],
+    "offers": [],
+    "demo": true,
+    "open": "10:00",
+    "close": "14:00",
+    "cutoff": "13:40",
+    "prep": 10
+  },
+  {
+    "id": "lantern-courier",
+    "name": "Lantern Courier Kitchen",
+    "point": "Library delivery desk",
+    "fee": 500,
+    "minimumSubtotal": 2000,
+    "items": [
+      {
+        "id": "basil-rice",
+        "name": "Basil Chicken Rice",
+        "price": 1200
+      },
+      {
+        "id": "mushroom-noodles",
+        "name": "Mushroom Noodles",
+        "price": 800
+      }
+    ],
+    "offers": [],
+    "demo": true,
+    "open": "10:00",
+    "close": "14:00",
+    "cutoff": "13:40",
+    "prep": 10
+  }
+]

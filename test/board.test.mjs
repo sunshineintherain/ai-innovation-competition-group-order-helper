@@ -45,7 +45,7 @@ test('public and demo catalogs and requests remain isolated across resets',()=>{
  let s=seed();
  const raw={...structuredClone(s.directories.demo[0]),id:'sample-public',name:'Sample Public Fixture',demo:false};
  transact(s,{type:'catalog',raw});
- assert.equal(view(s).merchants.length,1);transact(s,{type:'live'});assert.equal(s.requests.length,0);
+ assert.deepEqual(view(s).merchants.map(m=>m.id),['cafe','fern-table','orbit-kitchen','lantern-courier']);transact(s,{type:'live'});assert.equal(s.requests.length,0);
  const req={...seed().requests[0],merchant:raw.id,date:localNow().slice(0,10)};
  transact(s,{type:'save',request:req});
  s=transact(s,{type:'reset'});assert.equal(view(s).merchants[0].id,'cafe');
