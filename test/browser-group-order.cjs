@@ -130,7 +130,7 @@ async function run() {
     const executablePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
       'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(path=>path && existsSync(path));
     context = await playwright().chromium.launchPersistentContext(join(directory,'chrome-profile'),{
-      executablePath,headless:process.env.CAMPUS_BROWSER_HEADLESS === '1',viewport:{width:1280,height:920},locale:'zh-CN',
+      executablePath,headless:process.env.CAMPUS_BROWSER_HEADLESS === '1' || process.argv.includes('--headless'),viewport:{width:1280,height:920},locale:'zh-CN',
     });
     const a = context.pages()[0] ?? await context.newPage();
     const b = await context.newPage();

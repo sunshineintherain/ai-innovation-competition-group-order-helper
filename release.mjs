@@ -3,7 +3,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const root = new URL('./', import.meta.url);
-const sources = ['server.mjs','auth.mjs','agent.mjs','agent-default.mjs','assistant.mjs','natural-assistant.mjs',
+const sources = ['server.mjs','auth.mjs','agent.mjs','agent-default.mjs','assistant.mjs','natural-assistant.mjs','optimizer.mjs',
   'board.mjs','member-board.mjs','order-contacts.mjs','catalog.mjs','engine.mjs','intent.mjs','demo-merchant-prompt.mjs','release.mjs'];
 for (const directory of ['public','fixtures']) {
   for (const file of readdirSync(new URL(directory+'/',root),{withFileTypes:true})) {

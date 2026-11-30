@@ -75,13 +75,48 @@ async function run() {
     [minimumB,{fields:{item:'mushroom-noodles',qty:1,earliest:'12:40',latest:'13:00'},questions:[]}],
   ]);
   const modelInputs=[];
+  const chatTrialPrompts=[];
+  let chatToolSeq=0;
   const source=JSON.parse(fs.readFileSync(path.join(root,'fixtures/enriched-demos.json'),'utf8'))[1];
   const generated={...source,id:'browser-demo-kitchen',name:'Browser Demo Kitchen'};
   let malformed = false;
   const mock = http.createServer(async (req,res) => {
     const chunks = [];
     for await (const part of req) chunks.push(part);
-    const {messages} = JSON.parse(Buffer.concat(chunks));
+    const body = JSON.parse(Buffer.concat(chunks));
+    if (body.tools) {
+      chatTrialPrompts.push(body.messages[0]?.content ?? '');
+      const last = body.messages.at(-1);
+      const respondTool = toolCall => {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({
+          choices:[{
+            message:{
+              role:'assistant',
+              content:'',
+              tool_calls:[{id:'ct_'+(++chatToolSeq),type:'function',function:toolCall}],
+            },
+          }],
+        }));
+      };
+      if (last.role === 'tool') {
+        const out = JSON.parse(last.content);
+        const topAddon = out.addon_recommendations?.[0] ?? out.options?.[0];
+        return respondTool({
+          name:'reply_to_user',
+          arguments:JSON.stringify({
+            message:'搭子帮你算好啦：单点鸡饭 RM12.00，加购一份豆腐碗凑满 RM20 立减 RM5，实付 RM15.00。',
+            show_refs:topAddon ? [topAddon.ref] : [],
+            pending_ref:topAddon?.ref,
+          }),
+        });
+      }
+      return respondTool({
+        name:'analyze_optimizations',
+        arguments:JSON.stringify({merchant:'Fern Table',product:'Ginger Chicken Rice',time:'12:30',quantity:1}),
+      });
+    }
+    const {messages} = body;
     const input = messages.length === 1 ? null : JSON.parse(messages.at(-1).content);
     if (input) modelInputs.push(input);
     const reply = input ? (input.theme ? {merchant:generated} : answers.get(input.text)) : {ok:true};
@@ -143,11 +178,52 @@ async function run() {
     await manager.getByText('测试成功，模型接口已响应。').waitFor();
     await button(provider,'设为当前').click();
     await provider.getByText('使用中').waitFor();
+
+    // --- 1. 默认展示「对话 Agent 提示词」面板（#chat-prompt-section）：护栏、预设试跑、钩子徽章、Trace、发布 v2 与回退 v1 ---
+    const chatSection = manager.locator('#chat-prompt-section');
+    assert.equal(await chatSection.isVisible(), true);
+    assert.equal(await manager.locator('#parse-prompt-section').isHidden(), true);
+    await manager.locator('#chat-published').getByText(/当前生效对话版本 · v1/).waitFor();
+    assert.ok(await manager.locator('#chat-guardrails li').count() >= 4, 'Locked security guardrails must be rendered');
+
+    await chatSection.locator('[data-chat-sample]').filter({hasText:'满减凑单加购'}).click();
+    assert.match(await chatSection.locator('#chat-trial-form textarea[name="text"]').inputValue(), /Fern Table/);
+    await button(manager,'保存草稿并试跑对话').click();
+
+    const chatTrialOut = manager.locator('#chat-trial-output .sandbox-result');
+    await chatTrialOut.waitFor();
+    const sandboxBubbleText = (await chatTrialOut.locator('.sandbox-thread .assistant-bubble p').innerText()).trim();
+    assert.match(sandboxBubbleText, /RM15\.00/);
+    assert.match(sandboxBubbleText, /[？?]$/, 'Sandbox reply must end with a follow-up question');
+    await chatTrialOut.locator('.quote-addons').getByText(/Sesame Tofu Bowl/).waitFor();
+    await chatTrialOut.locator('.hook-badges').getByText('命中优化：优惠加购').waitFor();
+    await chatTrialOut.locator('.hook-badges').getByText('尾句追问：钩子自动补全').waitFor();
+    await chatTrialOut.locator('.hook-badges').getByText('安全守卫：已开启脱敏与事实核验').waitFor();
+    await chatTrialOut.locator('.hook-badges').getByText('数据隔离：沙盒干跑未写入').waitFor();
+    assert.equal(await chatTrialOut.locator('.trace-panel .trace-step').count(), 2);
+    assert.equal((await pageApi(manager,'my-board')).data.requests.length, 0, 'Chat trial must write zero real orders');
+
+    const originalChatSystem = await chatSection.locator('textarea[name="chatSystem"]').inputValue();
+    await chatSection.locator('textarea[name="chatSystem"]').fill(originalChatSystem + '\n【后台发布 v2】优先展示加购倒省与跨店成团。');
+    await button(manager,'发布对话版本').click();
+    await manager.locator('#chat-published').getByText(/当前生效对话版本 · v2/).waitFor();
+
+    await manager.locator('#chat-history details summary').filter({hasText:/^v1/}).click();
+    manager.once('dialog', dialog => dialog.accept());
+    await manager.locator('#chat-history [data-chat-version]').click();
+    await manager.locator('#chat-published').getByText(/当前生效对话版本 · v1/).waitFor();
+    assert.ok(chatTrialPrompts.length >= 1);
+
+    // --- 2. 切换到「表单解析提示词」标签页，跑通原有样例填入、试跑、发布 v2、演示商家生成及双成员匹配确认 ---
+    await manager.locator('[data-prompt-tab="parse"]').click();
+    assert.equal(await manager.locator('#parse-prompt-section').isVisible(), true);
+    assert.equal(await chatSection.isHidden(), true);
+
     await button(manager,'用于试跑').first().click();
     assert.equal(await manager.getByLabel('模拟拼单需求').inputValue(),builtInSample);
     await button(manager,'保存并试跑').click();
     await manager.locator('#trial-output').getByText('字段齐全。').waitFor();
-    await manager.getByLabel('系统提示词').fill('请遵循当前菜单并追问不确定的菜品。');
+    await manager.getByLabel('系统提示词',{exact:true}).fill('请遵循当前菜单并追问不确定的菜品。');
     await button(manager,'添加样例').click();
     await manager.getByLabel('样例输入').last().fill(question);
     await manager.getByLabel('期望输出（JSON 对象）').last().fill(JSON.stringify(example));
@@ -265,7 +341,7 @@ async function run() {
     await button(b,'退出').click();
     await b.getByRole('heading',{name:'账号登录'}).waitFor();
     assert.deepEqual(errors,[]);
-    console.log('PASS 模型连接、样例试跑和发布；双账号以不同菜品及有交集的时段自动匹配并分别确认；同日与旧日期保护、超期原文、起送展示、越权、重启、冲突重算及回退解析。');
+    console.log('PASS 对话 Agent 提示词沙盒试跑/发布 v2/回退 v1 + 表单解析提示词、演示商家生成及双账号匹配确认全链路通过。');
   } finally {
     if (browser) await browser.close();
     await stop();

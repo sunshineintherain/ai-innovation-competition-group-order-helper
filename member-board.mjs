@@ -81,9 +81,20 @@ export function memberView(board, user, contacts) {
     }
     for (const {terms, contactConsent, ...group} of s.groups) {
       if (!group.ids.some(id => own.has(id))) continue;
+      const firstReq = s.requests.find(r => r.id === group.ids[0]);
+      const shop = firstReq ? s.directories[mode].find(m => m.id === firstReq.merchant) : null;
       const rows = group.rows.map(row => {
-        const {alias, item, qty} = s.requests.find(r => r.id === row.id);
-        return {...row, alias, item, qty};
+        const req = s.requests.find(r => r.id === row.id);
+        const {alias, item, qty} = req;
+        const addons = (req.addons ?? []).map(({item: addonId, qty: addonQty}) => {
+          const addonItem = shop?.items.find(i => i.id === addonId);
+          return {item: addonId, name: addonItem?.name ?? addonId, qty: addonQty, ...(addonItem ? {unitPrice: addonItem.price} : {})};
+        });
+        const products = row.products ?? [{item, qty}, ...(req.addons ?? [])].map(({item: pid, qty: pqty}) => ({
+          name: shop?.items.find(i => i.id === pid)?.name ?? pid,
+          qty: pqty,
+        }));
+        return {...row, alias, item, qty, addons, products};
       });
       result.groups.push({...group, rows, ...(group.status === 'complete' && contacts ? {contacts: contacts(s, group)} : {})});
     }

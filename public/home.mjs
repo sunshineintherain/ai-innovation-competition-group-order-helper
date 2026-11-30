@@ -283,12 +283,19 @@ function renderOrders(){
     const shop=menu(r.merchant);
     const group=board.groups.find(g=>g.ids.includes(r.id));
     const item=shop?.items.find(i=>i.id===r.item);
-    const belowMinimum=item && item.price*r.qty < shop.minimumSubtotal;
+    const addonItems=(r.addons??[]).map(a=>({
+      name:shop?.items.find(i=>i.id===a.item)?.name??a.item,
+      price:shop?.items.find(i=>i.id===a.item)?.price??0,
+      qty:a.qty,
+    }));
+    const ownSubtotal=(item?item.price*r.qty:0)+addonItems.reduce((sum,a)=>sum+a.price*a.qty,0);
+    const belowMinimum=item && ownSubtotal < shop.minimumSubtotal;
+    const addonLabel=addonItems.length ? '、'+addonItems.map(a=>`${esc(a.name)} × ${esc(a.qty)}`).join('、') : '';
     const terms=[r.budgetPerItem!=null?'每份上限 '+rm(r.budgetPerItem):'',r.budgetTotal!=null?'总预算 '+rm(r.budgetTotal):'',r.minSaving?'至少节省 '+rm(r.minSaving):''].filter(Boolean);
     const assistant = r.assistant;
     return `<article class="own-card" data-request="${esc(r.id)}"><h3>${esc(shop?.name)}</h3>
-    <p>${esc(item?.name)} × ${esc(r.qty)}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
-    ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(item.price*r.qty)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
+    <p>${esc(item?.name)} × ${esc(r.qty)}${addonLabel}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
+    ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(ownSubtotal)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
     ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
     <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a>':button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
@@ -303,9 +310,14 @@ function proposal(g,r){
     <div class="group-facts"><div><small>我应付</small><strong>${rm(own.pay)}</strong></div><div><small>我预计节省</small><strong>${savingLabel(own.saving)}</strong></div></div>
     ${g.saving==null?`<p class="meta">${own.solo==null?'我单点未达起送金额。':''} 合单已达到起送金额，单点不可行的成员没有可比较的节省金额。</p>`:''}
     <div class="table-wrap"><table><thead><tr><th scope="col">成员</th><th scope="col">应付</th><th scope="col">节省</th><th scope="col">确认</th></tr></thead><tbody>
-    ${g.rows.map(row=>`<tr><th scope="row">${row.id===r.id?'我':esc(row.alias||'拼单成员')}
-    <small class="line-item">${esc(menu(r.merchant)?.items.find(i=>i.id===row.item)?.name)} × ${esc(row.qty)}</small></th>
-    <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`).join('')}
+    ${g.rows.map(row=>{
+      const lineLabel=row.products?.length
+        ? row.products.map(p=>`${esc(p.name)} × ${esc(p.qty)}`).join('、')
+        : `${esc(menu(r.merchant)?.items.find(i=>i.id===row.item)?.name)} × ${esc(row.qty)}`;
+      return `<tr><th scope="row">${row.id===r.id?'我':esc(row.alias||'拼单成员')}
+      <small class="line-item">${lineLabel}</small></th>
+      <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`;
+    }).join('')}
     </tbody><tfoot><tr class="total"><th scope="row">合计</th><td>${rm(g.total)}</td><td>${savingLabel(g.saving)}</td><td></td></tr></tfoot>
     </table></div>${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
       r.assistant || g.choices?.length>1?'等待聊天中的优惠选择':button('确认我的方案','confirm','solid')}</section>`;

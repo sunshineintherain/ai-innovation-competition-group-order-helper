@@ -1,6 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {differentPickupDay, localFields, todayOnly} from './intent.mjs';
-import {builtInPrompt, legacySystem} from './agent-default.mjs';
+import {
+  builtInPrompt,
+  legacySystem,
+  defaultChatStrategyPrompt,
+  CHAT_SECURITY_GUARDRAILS,
+  composeChatSystemPrompt,
+} from './agent-default.mjs';
 import {demoMerchantMessages, validateGeneratedMerchant} from './demo-merchant-prompt.mjs';
 
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -12,30 +18,94 @@ function providerById(state,id){
   check(provider,'接口不存在。');
   return provider;
 }
-export function initialAgent(){
-  const draft = builtInPrompt();
-  const first = {...structuredClone(draft),id:1,createdAt:new Date().toISOString()};
+
+function initialChatPrompt(now = new Date().toISOString()){
   return {
-    providers:[{id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',model:'deepseek-flash',enabled:true,apiKey:''}],
-    activeId:null,draft,versions:[first],publishedId:first.id,promptDefaults:2
+    draft:{system:defaultChatStrategyPrompt},
+    versions:[{id:1,system:defaultChatStrategyPrompt,createdAt:now}],
+    publishedId:1,
+    defaultsVersion:1,
   };
 }
-export function upgradeAgent(state){
-  if (state.promptDefaults >= 2) return false;
-  const published = state.versions.find(v=>v.id===state.publishedId);
-  const samePrompt = (a,b)=>a.system===b.system && JSON.stringify(a.examples)===JSON.stringify(b.examples);
-  const oldDefault = {system:legacySystem,examples:[]};
-  if (samePrompt(state.draft,oldDefault) || samePrompt(state.draft,published)) {
-    state.draft=builtInPrompt();
-    if (state.versions.length===1 && samePrompt(published,oldDefault)) changeAgent(state,{type:'prompt-publish'});
+
+export function ensureChatPrompt(state){
+  if (!record(state)) return false;
+  const cp = state.chatPrompt;
+  const valid = record(cp) &&
+    record(cp.draft) && typeof cp.draft.system === 'string' && cp.draft.system.trim().length > 0 &&
+    Array.isArray(cp.versions) && cp.versions.length > 0 &&
+    cp.versions.every(v => record(v) && v.id != null && typeof v.system === 'string') &&
+    cp.versions.some(v => v.id === cp.publishedId);
+  if (!valid) {
+    state.chatPrompt = initialChatPrompt();
+    return true;
   }
-  state.promptDefaults=2;
-  return true;
+  if (!(cp.defaultsVersion >= 1)) {
+    cp.defaultsVersion = 1;
+    return true;
+  }
+  return false;
 }
+
+export function resolveChatPrompt(agentState, {draft = false, overrideSystem} = {}){
+  const cp = record(agentState?.chatPrompt) ? agentState.chatPrompt : initialChatPrompt();
+  const versions = Array.isArray(cp.versions) && cp.versions.length
+    ? cp.versions
+    : [{id:1,system:defaultChatStrategyPrompt}];
+  const publishedId = cp.publishedId ?? versions[0].id;
+  const foundIndex = versions.findIndex(v => v.id === publishedId);
+  const index = foundIndex >= 0 ? foundIndex : 0;
+  const published = versions[index];
+  const strategy = overrideSystem != null && typeof overrideSystem === 'string' && overrideSystem.trim().length > 0
+    ? overrideSystem.trim()
+    : draft
+      ? (cp.draft?.system ?? defaultChatStrategyPrompt)
+      : (published?.system ?? defaultChatStrategyPrompt);
+  return {
+    versionLabel: draft ? 'draft' : 'v' + (index + 1),
+    versionId: draft ? 'draft' : published.id,
+    system: composeChatSystemPrompt(strategy),
+  };
+}
+
+export function initialAgent(){
+  const now = new Date().toISOString();
+  const draft = builtInPrompt();
+  const first = {...structuredClone(draft),id:1,createdAt:now};
+  return {
+    providers:[{id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',model:'deepseek-flash',enabled:true,apiKey:''}],
+    activeId:null,draft,versions:[first],publishedId:first.id,promptDefaults:2,
+    chatPrompt:initialChatPrompt(now),
+  };
+}
+
+export function upgradeAgent(state){
+  let changed = false;
+  if (!(state.promptDefaults >= 2)) {
+    const published = state.versions.find(v=>v.id===state.publishedId);
+    const samePrompt = (a,b)=>a.system===b.system && JSON.stringify(a.examples)===JSON.stringify(b.examples);
+    const oldDefault = {system:legacySystem,examples:[]};
+    if (samePrompt(state.draft,oldDefault) || samePrompt(state.draft,published)) {
+      state.draft=builtInPrompt();
+      if (state.versions.length===1 && samePrompt(published,oldDefault)) changeAgent(state,{type:'prompt-publish'});
+    }
+    state.promptDefaults=2;
+    changed = true;
+  }
+  if (ensureChatPrompt(state)) changed = true;
+  return changed;
+}
+
 export function adminAgent(state){
-  return structuredClone({...state,assistantProviderId:assistantProvider(state)?.id ?? null,
-    providers:state.providers.map(({apiKey,...p})=>({...p,keyMask:apiKey?'••••••••':''}))});
+  ensureChatPrompt(state);
+  return structuredClone({
+    ...state,
+    assistantProviderId:assistantProvider(state)?.id ?? null,
+    providers:state.providers.map(({apiKey,...p})=>({...p,keyMask:apiKey?'••••••••':''})),
+    chatPrompt:{...structuredClone(state.chatPrompt),guardrails:CHAT_SECURITY_GUARDRAILS},
+  });
 }
+
 function baseAddress(value){
   check(bounded(value,500),'请输入有效的服务地址。');
   let url;
@@ -45,7 +115,9 @@ function baseAddress(value){
   check(!url.username && !url.password && !url.search && !url.hash,'服务地址不能包含凭据、查询参数或片段。');
   return url.href.replace(/\/+$/,'');
 }
+
 export function changeAgent(state,action){
+  ensureChatPrompt(state);
   switch(action.type){
     case 'provider-save': {
       const p = action.id ? providerById(state,action.id) : {id:randomUUID(),enabled:true,apiKey:''};
@@ -96,6 +168,29 @@ export function changeAgent(state,action){
       const v=state.versions.find(v=>String(v.id)===String(action.id));
       check(v,'该版本不存在。');
       state.publishedId=v.id;
+      break;
+    }
+    case 'chat-prompt-save':
+      check(bounded(action.system,12000),'对话策略提示词需为 1 至 12000 字。');
+      state.chatPrompt.draft={system:action.system.trim()};
+      break;
+    case 'chat-prompt-load-default':
+      state.chatPrompt.draft={system:defaultChatStrategyPrompt};
+      break;
+    case 'chat-prompt-publish': {
+      const version={
+        id:state.chatPrompt.versions.at(-1).id+1,
+        system:state.chatPrompt.draft.system,
+        createdAt:new Date().toISOString(),
+      };
+      state.chatPrompt.versions.push(version);
+      state.chatPrompt.publishedId=version.id;
+      break;
+    }
+    case 'chat-prompt-rollback': {
+      const v=state.chatPrompt.versions.find(v=>String(v.id)===String(action.id));
+      check(v,'该版本不存在。');
+      state.chatPrompt.publishedId=v.id;
       break;
     }
     default: throw Error('未知的后台操作。');
@@ -154,8 +249,8 @@ export async function assistantAgentStep(state,messages,tools) {
     response=await fetch(endpoint,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+provider.apiKey},
-      body:JSON.stringify({model:provider.model,messages,tools,tool_choice:'auto',stream:false,max_tokens:900,
-        temperature:0.3,...officialOptions(provider)})
+      body:JSON.stringify({model:provider.model,messages,tools,tool_choice:'auto',stream:false,max_tokens:1100,
+        temperature:0.65,...officialOptions(provider)})
     });
   } catch(error){
     if(error.name==='TimeoutError'||error.name==='AbortError') throw Error('模型响应超时');

@@ -1,18 +1,30 @@
 import http from 'node:http';
 import {buildId} from './release.mjs';
-import {randomBytes} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 import {readFileSync, writeFileSync, renameSync, mkdirSync, existsSync} from 'node:fs';
 import {resolve, dirname, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {seed, tick, transact, view, addGroupDemos, availableMerchants} from './board.mjs';
 import {validateCatalog} from './catalog.mjs';
 import {interpret} from './intent.mjs';
-import {initialAgent, adminAgent, changeAgent, parseIntent, testProvider, upgradeAgent, generateDemoMerchant, assistantModel, assistantProvider, assistantAgentStep, assistantAuthorize} from './agent.mjs';
+import {
+  initialAgent,
+  adminAgent,
+  changeAgent,
+  parseIntent,
+  testProvider,
+  upgradeAgent,
+  generateDemoMerchant,
+  assistantProvider,
+  assistantAgentStep,
+  assistantAuthorize,
+  resolveChatPrompt,
+} from './agent.mjs';
 import {demoMerchantPrompt} from './demo-merchant-prompt.mjs';
 import {initialBoard, memberView, memberAction, advanceMember, syncMemberCatalog, memberPickup} from './member-board.mjs';
 import {store, fail, credentials, newAccount, publicAccount, administrator, verifyPassword, whatsappNumber} from './auth.mjs';
-import {assistantView, assistantTurn, changeAssistant} from './assistant.mjs';
-import {runNaturalTurn, syncNatural, ensureDraft, redactText} from './natural-assistant.mjs';
+import {assistantView} from './assistant.mjs';
+import {runNaturalTurn, syncNatural, ensureDraft, naturalView, redactText} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -86,7 +98,7 @@ function myBoard(user) {
 }
 function migrateOldDraft(user) {
   const draft=state.assistant?.[user.id];
-  if (!draft || draft.workflow==='form' || (draft.workflow==='natural' && draft.version===2)) return;
+  if (!draft || (draft.workflow==='natural' && draft.version===2)) return;
   const next=structuredClone(state);
   if (ensureDraft(next,user).changed) commit(next,user.id);
 }
@@ -94,9 +106,6 @@ function assistantBoard(user) {
   migrateOldDraft(user);
   return {...assistantView(state,user),merchants:[...availableMerchants(state.members.demo),...availableMerchants(state.members.live)]};
 }
-const modelRequests=new Map();
-const modelChoices=new Set(['time','recommend','wait','switch','addon','offer','reset-offer','join','leave-detail']);
-const explicitConfirm=/^(确认|同意|是的|yes|confirm)$/i;
 const naturalBusy=new Map();
 const cardLabels={select:'查看报价',start:'确认发起',join:'确认加入',confirm:'确认成单',hold:'先不办'};
 
@@ -133,8 +142,9 @@ async function handleNaturalMessage(req,user,body) {
     step:(messages,tools)=>assistantAgentStep(state.agent,messages,tools),
     authorize:(payload)=>assistantAuthorize(state.agent,payload),
   } : null;
+  const promptConfig=resolveChatPrompt(state.agent,{draft:false});
   const promise=runNaturalTurn({
-    user,text,messageId:body.messageId,action,
+    user,text,messageId:body.messageId,action,promptConfig,
     read:()=>{ advance(); return state; },
     write:(fn)=>{
       const next=structuredClone(state);
@@ -153,106 +163,80 @@ async function handleNaturalMessage(req,user,body) {
   await promise;
 }
 
-async function modelTurn(req,user,turn,{text,interpret=false}={}) {
-  const config=state.agent;
-  const provider=assistantProvider(config);
-  if (!provider || !turn) return null;
-  const key=JSON.stringify([user.id,turn.stamp,text,interpret]);
-  let request=modelRequests.get(key);
-  if (!request) {
-    request=assistantModel(config,{facts:turn.facts,history:turn.chat.history,text,interpret})
-      .then(reply=>({status:'ready',...reply}),()=>({status:'error'}))
-      .finally(()=>modelRequests.delete(key));
-    modelRequests.set(key,request);
-  }
-  const result=await request;
-  if (currentUser(req)?.id!==user.id) fail(401,'请先登录。');
-  advance();
-  const currentProvider=assistantProvider(state.agent);
-  if (assistantTurn(state,user)?.stamp!==turn.stamp || JSON.stringify(provider)!==JSON.stringify(currentProvider)) {
-    if (interpret) fail(409,'对话或拼单状态已更新，请查看最新状态。');
-    return null;
-  }
-  return result;
-}
-
-function rememberModel(next,user,result) {
-  const turn=assistantTurn(next,user);
-  if (!turn || !result) return;
-  const draft=next.assistant[user.id];
-  draft.model={stamp:turn.stamp,status:result.status,message:result.message,
-    suggestions:(result.suggestionIndexes??[]).map(index=>turn.chat.actions[index]?.key).filter(Boolean)};
-}
-
 async function handleAssistant(req,user,body) {
   if (body.type==='message' || body.type==='retry-natural') return handleNaturalMessage(req,user,body);
-  const before=assistantTurn(state,user);
-  const draft=state.assistant?.[user.id];
-  const retry=body.type==='retry-model';
-  const sync=body.type==='sync-model';
-  if (retry || sync) {
-    if (!before || body.id!==before.chat.id) fail(409,'会话已更新，请查看最新拼单。');
-    if (sync && (draft.retryInput || draft.model?.stamp===before.stamp)) return;
-    if (!retry || !draft.retryInput) {
-      const result=await modelTurn(req,user,before);
-      if (result) {
-        const next=structuredClone(state);
-        rememberModel(next,user,result);
-        commit(next,user.id);
-      }
-      return;
-    }
-    body={type:'reply',id:draft.id,text:draft.retryInput.text};
-  }
-  const text=typeof body.text==='string'?body.text.trim().normalize('NFKC'):'';
-  if (text.length>100) fail(400,'聊天回复最多 100 个字符。');
-  const verifiedConfirm=explicitConfirm.test(text) && before?.chat.actions.some(action=>
-    action.type==='confirm' && action.key===body.confirmKey);
-  let action=body;
-  const displayed=before && (draft.model?.stamp===before.stamp && draft.model.status==='ready' ?
-    draft.model.message : before.chat.message);
-  if (body.type==='reply' && text && assistantProvider(state.agent) && !verifiedConfirm) {
-    if (!before || body.id!==before.chat.id || before.chat.matched) fail(409,'会话或配对状态已更新。');
-    const result=await modelTurn(req,user,before,{text,interpret:true});
-    if (result?.status==='error') {
-      const next=structuredClone(state);
-      next.assistant[user.id].retryInput={text};
-      rememberModel(next,user,result);
-      commit(next,user.id);
-      return;
-    }
-    const choice=before.chat.actions[result?.choiceIndex];
-    if (result && !modelChoices.has(choice?.type)) {
-      const next=structuredClone(state);
-      const current=next.assistant[user.id];
-      delete current.retryInput;
-      current.history=[...current.history,{role:'assistant',text:displayed},{role:'user',text}].slice(-16);
-      rememberModel(next,user,result);
-      commit(next,user.id);
-      return;
-    }
-    if (choice) action={type:'reply',id:body.id,key:choice.key};
-  }
-  const next=structuredClone(state);
-  if (next.assistant?.[user.id]) delete next.assistant[user.id].retryInput;
-  changeAssistant(next,user,action);
-  const afterDraft=next.assistant?.[user.id];
-  if (afterDraft && afterDraft.id===draft?.id &&
-      JSON.stringify(afterDraft.history)!==JSON.stringify(draft.history)) {
-    if (displayed) afterDraft.history.at(-2).text=displayed;
-    if (text) afterDraft.history.at(-1).text=text+(action.key?' · '+afterDraft.history.at(-1).text:'');
-  }
-  commit(next,user.id);
-  const after=assistantTurn(state,user);
-  if (after && assistantProvider(state.agent)) {
-    const result=await modelTurn(req,user,after);
-    if (result) {
-      const latest=structuredClone(state);
-      rememberModel(latest,user,result);
-      commit(latest);
-    }
-  }
+  fail(400,'快捷选项模式已升级为智能对话模式，请直接发送消息与 AI 拼单助手沟通。');
 }
+
+async function handleAdminChatTrial(req,user,body) {
+  if (typeof body.text!=='string' || body.text.trim().length<1 || body.text.trim().length>250)
+    fail(400,'试跑消息需为 1 至 250 个字符。');
+  if (body.system!=null && (typeof body.system!=='string' || body.system.trim().length<1 || body.system.length>12000))
+    fail(400,'对话策略提示词需为 1 至 12000 字。');
+
+  const sandbox=structuredClone(state);
+  sandbox.assistant ??= {};
+  delete sandbox.assistant[user.id];
+  ensureDraft(sandbox,user);
+  if (Array.isArray(body.history)) {
+    sandbox.assistant[user.id].history=body.history
+      .filter(entry=>entry && typeof entry==='object' && typeof entry.text==='string' && entry.text.trim())
+      .slice(-10)
+      .map(entry=>({
+        role:entry.role==='assistant'?'assistant':entry.role==='notice'?'notice':'user',
+        text:redactText(entry.text.trim().slice(0,500)),
+        cards:[],
+      }));
+  }
+
+  const promptConfig=resolveChatPrompt(sandbox.agent,{
+    draft:true,
+    ...(body.system!=null?{overrideSystem:body.system}:{}),
+  });
+  const provider=assistantProvider(sandbox.agent);
+  const model=provider ? {
+    step:(messages,tools)=>assistantAgentStep(sandbox.agent,messages,tools),
+    authorize:(payload)=>assistantAuthorize(sandbox.agent,payload),
+  } : null;
+
+  const trace=await runNaturalTurn({
+    user,
+    text:body.text.trim(),
+    messageId:randomUUID(),
+    action:null,
+    promptConfig,
+    read:()=>sandbox,
+    write:(fn)=>{
+      const next=structuredClone(sandbox);
+      const out=fn(next) ?? {};
+      if (out.commit) {
+        syncNatural(next,user.id);
+        Object.assign(sandbox,next);
+      }
+      return out.result;
+    },
+    model,
+    alive:()=>currentUser(req)?.id===user.id,
+  });
+
+  const viewState=naturalView(sandbox,user,sandbox.assistant[user.id]);
+  const lastAssistant=[...viewState.history].reverse().find(entry=>entry.role==='assistant');
+  const cards=lastAssistant?.cards ?? [];
+
+  return {
+    mode:trace.status==='ready'?'model':trace.status,
+    provider:provider?.name ?? null,
+    modelNote:sandbox.assistant[user.id]?.modelNote,
+    promptVersion:'draft',
+    reply:trace.reply,
+    cards,
+    pending:viewState.pending,
+    optimizations:trace.optimizations ?? [],
+    hooks:trace.hooks ?? {},
+    trace:{promptVersion:trace.promptVersion,steps:trace.steps},
+  };
+}
+
 function parseSnapshot(user, body) {
   const {target,date} = memberPickup(state.members,user,body,{parsing:true});
   const snapshot = myBoard(user);
@@ -351,6 +335,7 @@ const server = http.createServer(async(req,res)=>{
           return json(200,adminAgent(state.agent));
         }
         case '/api/admin/test': return json(200,await testProvider(state.agent,body.id));
+        case '/api/admin/chat-trial': return json(200,await handleAdminChatTrial(req,user,body));
         case '/api/admin/demo-generate': {
           const snapshot=myBoard(user);
           const merchant=await generateDemoMerchant(state.agent,body,snapshot.demoNow,snapshot.merchants);
@@ -397,4 +382,3 @@ const timer = setInterval(()=>{
 },15000);
 timer.unref();
 server.listen(Number(process.env.PORT || 4173),'127.0.0.1',()=>console.log('Campus Group Order Assistant: http://127.0.0.1:'+server.address().port));
-

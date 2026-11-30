@@ -1,0 +1,16 @@
+{
+  "syntax-and-safety-verify": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/post-edit-verify.mjs 2>nul || \"%USERPROFILE%\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe\" ./hooks/post-edit-verify.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
