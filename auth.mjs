@@ -50,9 +50,20 @@ export function administrator() {
 export async function createAdministrator(password) {
   const account = await newAccount('admin', credentials({name:'admin', password}).password, 'admin');
   mkdirSync(dirname(adminFile), {recursive:true});
+  const payload = JSON.stringify(account);
   const temporary = adminFile + '.' + randomUUID() + '.tmp';
-  writeFileSync(temporary, JSON.stringify(account), {mode:0o600, flag:'wx'});
+  writeFileSync(temporary, payload, {mode:0o600, flag:'wx'});
   try { linkSync(temporary, adminFile); }
-  catch (error) { if (error.code === 'EEXIST') fail(409, '首位管理员已存在。'); throw error; }
-  finally { unlinkSync(temporary); }
+  catch (error) {
+    if (error.code === 'EEXIST') fail(409, '首位管理员已存在。');
+    if (error.code === 'EPERM' || error.code === 'EXDEV' || error.code === 'ENOSYS' || error.code === 'ENOTSUP') {
+      try { writeFileSync(adminFile, payload, {mode:0o600, flag:'wx'}); return; }
+      catch (fallbackError) {
+        if (fallbackError.code === 'EEXIST') fail(409, '首位管理员已存在。');
+        throw fallbackError;
+      }
+    }
+    throw error;
+  }
+  finally { try { unlinkSync(temporary); } catch {} }
 }

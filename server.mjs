@@ -381,4 +381,19 @@ const timer = setInterval(()=>{
   try { advance(); } catch { console.error('本地状态更新失败，请检查数据目录。'); }
 },15000);
 timer.unref();
-server.listen(Number(process.env.PORT || 4173),'127.0.0.1',()=>console.log('Campus Group Order Assistant: http://127.0.0.1:'+server.address().port));
+const listenPort = process.env.PORT === undefined || process.env.PORT === '' ? 4173 : Number(process.env.PORT);
+if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
+  console.error(`无效端口 PORT=${process.env.PORT}，请设置为 1-65535 之间的整数。`);
+  process.exit(1);
+}
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`端口 ${listenPort} 已被占用 (EADDRINUSE)。请关闭旧的校园拼单服务窗口，或修改 PORT 后重试。`);
+  } else if (error.code === 'EACCES') {
+    console.error(`无权监听端口 ${listenPort} (EACCES，可能被系统或 Hyper-V 保留)。请更换其他 PORT 后重试。`);
+  } else {
+    console.error(`服务启动失败 (${error.code || 'ERROR'}): ${error.message}`);
+  }
+  process.exit(1);
+});
+server.listen(listenPort,'127.0.0.1',()=>console.log('Campus Group Order Assistant: http://127.0.0.1:'+server.address().port));
