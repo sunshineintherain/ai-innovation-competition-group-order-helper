@@ -164,7 +164,7 @@ async function main() {
       if (openBrowser(launchUrl)) {
         process.exit(0);
       }
-      console.error(`[WARN] The website is running at ${baseUrl}, but Windows could not open the browser automatically.`);
+      console.error(`[WARN] The website is running at ${baseUrl}, but the browser could not be opened automatically.`);
       console.error(`【提示】网站已在 ${baseUrl} 运行，但无法自动打开浏览器，请手动在浏览器中访问上述地址。`);
       process.exit(3);
     }
@@ -176,9 +176,9 @@ async function main() {
       console.error('请先关闭旧的服务窗口后再双击启动，或在环境变量中设置其他 PORT。');
     } else {
       console.error(`[ERROR] Port ${port} is already occupied by another service.`);
-      console.error('Close the program using that port, or set a different PORT (e.g. set PORT=4174) and try again.');
+      console.error('Close the program using that port, or set a different PORT and try again.');
       console.error(`【错误】端口 ${port} 已被其他程序占用。`);
-      console.error('请关闭占用该端口的程序，或更换端口（例如先执行 set PORT=4174）后再启动。');
+      console.error('请关闭占用该端口的程序，或设置另一个 PORT 后再启动。');
     }
     process.exit(1);
   }
@@ -186,10 +186,9 @@ async function main() {
   const portCheck = await checkPortAvailable(port);
   if (!portCheck.available) {
     if (portCheck.code === 'EACCES') {
-      console.error(`[ERROR] Cannot listen on 127.0.0.1:${port} (EACCES - port may be reserved by Windows/Hyper-V).`);
-      console.error('Try running with another port, e.g.: set PORT=4174');
-      console.error(`【错误】无法监听本机端口 ${port}（EACCES，可能被 Windows/Hyper-V 保留）。`);
-      console.error('请尝试更换端口启动，例如在命令行执行 set PORT=4174 后再运行启动脚本。');
+      console.error(`[ERROR] Cannot listen on 127.0.0.1:${port} (EACCES).`);
+      console.error('Set a different PORT and try again.');
+      console.error(`【错误】无权监听本机端口 ${port}（EACCES）。请更换端口后再运行启动脚本。`);
     } else {
       console.error(`[ERROR] Port ${port} is unavailable (${portCheck.code}: ${portCheck.message}).`);
       console.error('Close the old server window or other program using this port, then run this launcher again.');
