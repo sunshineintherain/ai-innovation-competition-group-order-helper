@@ -192,8 +192,10 @@ export function orderStatus(state, userId, orderId) {
         total: group.total,
         pickupRunner: runnerRequest?.alias ?? null,
         pickupNeeded: !group.runner,
+        pickupComplete: group.status === 'complete',
         pickupFeeWaived: Boolean(group.feeSubsidy),
         pickupSubsidy: group.feeSubsidy ?? 0,
+        pickupRebate: group.pickupRebate ?? 0,
         pickupMembers: group.ids
           .map(id => board.requests.find(request => request.id === id)?.alias)
           .filter(Boolean),
@@ -247,10 +249,13 @@ function modelStatus(status) {
             i_volunteered: Boolean(status.willPickup),
             runner: status.pickupRunner ?? null,
             needed: Boolean(status.pickupNeeded),
+            incentive_offered: Boolean(status.pickupNeeded && !status.pickupComplete),
+            rebate_offered: Boolean(status.pickupNeeded && status.pickupComplete),
             fee_waived: Boolean(status.pickupFeeWaived),
             subsidy_rm: status.pickupSubsidy ? rm(status.pickupSubsidy) : null,
+            rebate_rm: status.pickupRebate ? rm(status.pickupRebate) : null,
             members: status.pickupMembers ?? [],
-            note: 'needed=true 表示这单还缺一个愿意帮忙去店里把整单拿回来的人。认领的人这一单不用分摊配送费，其他成员金额不变。',
+            note: 'needed=true 表示这单还缺一个愿意帮忙去店里把整单拿回来的人。主动认领的人只负责去拿，配送费照旧大家一起分；只有本来没人愿意、平台补贴请人时（incentive_offered=true），认领的人才不用分摊配送费。',
           },
         }
       : {}),
@@ -265,8 +270,11 @@ function publicStatus(status) {
     pickup: {
       runner: status.pickupRunner ?? null,
       needed: Boolean(status.pickupNeeded),
+      incentiveOffered: Boolean(status.pickupNeeded && !status.pickupComplete),
+      rebateOffered: Boolean(status.pickupNeeded && status.pickupComplete),
       feeWaived: Boolean(status.pickupFeeWaived),
       subsidy: status.pickupSubsidy ?? 0,
+      rebate: status.pickupRebate ?? 0,
       mine: Boolean(status.willPickup),
     },
   };
@@ -379,9 +387,11 @@ export function syncNatural(state, actorId) {
         notice(draft, 'candidate', `你已成为${place}的候选成员，等发起人同意后成单。`);
       } else if (status.state === 'complete') {
         const pickupLine = status.pickupNeeded
-          ? '这单还差一个愿意帮忙去店里把整单拿回来的人，你顺路的话回我一句就行，帮忙取的那位这单不用分摊配送费。'
+          ? (status.pickupComplete
+              ? '这单还差一个愿意帮忙去店里把整单拿回来的人，你顺路的话回我一句就行，平台把你那一份配送费补给你。'
+              : '这单还差一个愿意帮忙去店里把整单拿回来的人，你顺路的话回我一句就行，认领的人这单不用分摊配送费。')
           : status.pickupRunner
-            ? `取餐人是 ${status.pickupRunner}。`
+            ? `取餐人是 ${status.pickupRunner}${status.pickupRebate ? `，平台补了 ${rm(status.pickupRebate)} 配送费` : ''}。`
             : '';
         notice(draft, 'complete', `成单了！${place}已满 2 人，你应付 ${rm(status.pay)}，在${status.point}取货。点「查看订单详情」可以看到 ${status.partner} 的 WhatsApp。${pickupLine}`);
       } else if (status.state === 'waiting' && ['needs_my_confirmation', 'waiting_partner_confirmation'].includes(before)) {
@@ -1169,9 +1179,12 @@ function businessContext(state, user, draft) {
       runner: status.pickupRunner ?? null,
       members: status.pickupMembers ?? [],
       needed: Boolean(status.pickupNeeded),
+      incentive_offered: Boolean(status.pickupNeeded && !status.pickupComplete),
+      rebate_offered: Boolean(status.pickupNeeded && status.pickupComplete),
       fee_waived: Boolean(status.pickupFeeWaived),
       subsidy_rm: status.pickupSubsidy ? rm(status.pickupSubsidy) : null,
-      incentive: '认领取餐的人这一单不用分摊配送费，其他成员的金额不变。',
+      rebate_rm: status.pickupRebate ? rm(status.pickupRebate) : null,
+      incentive: '主动认领取餐的人只负责去拿，配送费照旧大家一起分；本来没人愿意时平台才出补贴请人：成单前认领就不用分摊配送费，成单后认领由平台报销他那一份配送费。',
       how_to_claim: '用户答应帮忙取时调用 claim_pickup（willing=true）；用户明确拒绝时调用 claim_pickup（willing=false），并且别再追问。',
     },
     note: '金额单位 RM。目录中 demo=true 为演示店铺，使用固定的演示日期。',

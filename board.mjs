@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {validateCatalog} from './catalog.mjs';
-import {evaluate} from './engine.mjs';
+import {evaluate, allocate, requestGoods} from './engine.mjs';
 import {aliases} from './intent.mjs';
 
 export const localNow = (at = Date.now()) => new Date(at+8*3600000).toISOString().slice(0,16);
@@ -148,6 +148,19 @@ function cleanRequest(s,input,actor){
   requireValue(timeOk(r.earliest)&&timeOk(r.latest)&&r.earliest<=r.latest,'Enter a valid pickup window in time order.');
   return r;
 }
+// 已成单的拼单再有人认领取餐时，平台按该成员原本要分摊的配送费份额报销。
+function pickupFeeShare(s,group,requestId){
+  const first=s.requests.find(r=>r.id===group.ids[0]);
+  const shop=s.directories[s.mode].find(m=>m.id===first?.merchant);
+  if(!shop||!shop.fee) return 0;
+  const lines=group.ids.map(id=>{
+    const request=s.requests.find(r=>r.id===id);
+    const goods=request?requestGoods(request,shop):[];
+    return {id,amount:goods.reduce((sum,g)=>sum+(g?g.amount:0),0)};
+  });
+  const shares=allocate(shop.fee,lines);
+  return shares[group.ids.indexOf(requestId)]??0;
+}
 export function transact(s,a,actor){
   switch(a.type){
     case 'reset': return seed(s);
@@ -181,6 +194,8 @@ export function transact(s,a,actor){
     case 'save':{
       const request=cleanRequest(s,a.request,actor);
       const index=s.requests.findIndex(r=>r.id===request.id);
+      // 平台补贴标记由服务端维护，保存时沿用，不能由客户端伪造。
+      if(index>=0 && s.requests[index].pickupIncentive) request.pickupIncentive=true;
       requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(request.id)),'配对成功的请求已锁定。');
       if(index<0){
         const settled=s.groups.filter(g=>g.assistant && g.status==='complete').flatMap(g=>g.ids).length;
@@ -204,12 +219,18 @@ export function transact(s,a,actor){
       request.willPickup=true;
       const settled=s.groups.find(g=>g.assistant&&g.status==='complete'&&g.ids.includes(request.id));
       if(settled){
-        // 已成单的拼单不再改动金额，只登记谁愿意帮忙取餐。
-        if(!settled.runner) settled.runner=request.id;
+        // 已成单的拼单不再改动金额，只登记谁愿意帮忙取餐；平台报销他那一份配送费。
+        if(!settled.runner){
+          settled.runner=request.id;
+          settled.pickupRebate=pickupFeeShare(s,settled,request.id);
+        }
         log(s,request.alias+' 愿意帮忙取餐。');
         s.version=randomUUID();
         break;
       }
+      // 这单本来没人认领、现在才有人接手：平台出补贴请他取，配送费不由他分摊。
+      const pending=s.groups.find(g=>g.ids.includes(request.id) && g.status!=='complete');
+      if(pending && !pending.runner) request.pickupIncentive=true;
       refresh(s,request.alias+' 愿意帮忙取餐。',new Set([request.id]));
       break;
     }

@@ -307,10 +307,12 @@ function renderOrders(){
 }
 function pickupSection(g,r){
   if(g.runnerAlias){
-    const subsidy=g.feeSubsidy?` · 取餐补贴 ${rm(g.feeSubsidy)}`:'';
-    return `<p class="meta">取餐人：${esc(g.runnerAlias)}${subsidy}。帮忙取的那位这一单不用分摊配送费。</p>`;
+    const subsidy=g.feeSubsidy?` · 免配送费分摊 ${rm(g.feeSubsidy)}`:'';
+    const rebate=g.pickupRebate?` · 平台取餐补贴 ${rm(g.pickupRebate)}`:'';
+    const note=g.feeSubsidy||g.pickupRebate?'（平台承担他那一份配送费）':'（配送费照旧大家一起分）';
+    return `<p class="meta">取餐人：${esc(g.runnerAlias)}${subsidy}${rebate}${note}。</p>`;
   }
-  return `<p class="question"><b>还差一个去拿的人</b><br>帮忙去店里把整单拿回来，你这单不用分摊配送费。</p>
+  return `<p class="question"><b>还差一个去拿的人</b><br>帮忙去店里把整单拿回来，平台把配送费那部分补给你。</p>
   <div class="button-row">${button('我来帮忙取','pickup','solid')}</div>`;
 }
 function proposal(g,r){

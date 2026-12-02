@@ -235,8 +235,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       <ul class="match-summary">${match.rows.map(row => `<li>${row.mine ? '我的订单' : '对方的订单'} ·
       ${row.products.map(item => esc(item.name) + ' × ' + item.qty).join('、')} · ${rm(row.pay)}</li>`).join('')}</ul>
       <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${match.runner
-      ? `<p class="meta">取餐人：${esc(match.runner)}${match.feeSubsidy ? ` · 取餐补贴 ${rm(match.feeSubsidy)}` : ''}。帮忙取的那位这一单不用分摊配送费。</p>`
-      : '<p class="meta">还缺一个去店里帮忙拿的人。</p>'}${renderContacts(match.contacts, esc)}`;
+      ? `<p class="meta">取餐人：${esc(match.runner)}${match.feeSubsidy ? ` · 免配送费分摊 ${rm(match.feeSubsidy)}` : ''}${match.pickupRebate ? ` · 平台取餐补贴 ${rm(match.pickupRebate)}` : ''}。</p>`
+      : '<p class="meta">还缺一个去店里帮忙拿的人，平台把配送费那部分补给你。</p>'}${renderContacts(match.contacts, esc)}`;
     if (content.dataset.content !== html) {
       content.innerHTML = html;
       content.dataset.content = html;

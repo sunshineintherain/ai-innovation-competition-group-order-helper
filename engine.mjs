@@ -235,11 +235,14 @@ export function evaluate({merchants, requests, now}) {
         continue;
       }
       const bill = {...pricing, ...options[0]};
-      // 取餐人（愿意帮忙把整单拿回来的那位）不参与配送费分摊，差额记为平台补贴，
-      // 其他成员的金额保持不变，因此不会影响他们已经看到的报价。
-      const runnerIndex = lines.findIndex(line => line.willPickup === true);
-      const runner = runnerIndex >= 0 && lines.length > 1 ? runnerIndex : -1;
-      const feeShare = runner >= 0 ? allocate(merchant.fee, lines)[runnerIndex] : 0;
+      // 取餐人：愿意帮忙把整单拿回来的那位。
+      // 主动认领（willPickup）只负责派活，配送费照旧大家一起分；
+      // 只有「本来没人愿意、平台补贴请人」时（pickupIncentive），他才不参与配送费分摊，
+      // 差额记为平台补贴，其他成员的金额保持不变，不会打乱他们已经看到的报价。
+      const incentiveIndex = lines.findIndex(line => line.willPickup === true && line.pickupIncentive === true);
+      const pickerIndex = incentiveIndex >= 0 ? incentiveIndex : lines.findIndex(line => line.willPickup === true);
+      const runner = pickerIndex >= 0 && lines.length > 1 ? pickerIndex : -1;
+      const feeShare = runner >= 0 && lines[runner].pickupIncentive === true ? allocate(merchant.fee, lines)[runner] : 0;
       const payments = allocate(bill.total, lines).map((pay, i) => (i === runner ? pay - feeShare : pay));
       const rows = lines.map((line, i) => ({
         id: line.id, solo: line.solo.total ?? null, pay: payments[i],
@@ -278,7 +281,7 @@ export function evaluate({merchants, requests, now}) {
       const offer = bill.offers.map(offer => offer.name).join(' + ') || (enabled ? '达到最低起送金额' : 'Shared order fee');
       const group = {ids: rows.map(row => row.id), pickup, until: clock(to), deadline: clock(deadline),
         offer, offerIds: bill.offers.map(rule => rule.id), total: sum(payments), saving: enabled ? null : comparableSaving, rows,
-        ...(runner >= 0 ? {runner: lines[runner].id, feeSubsidy: feeShare} : {}),
+        ...(runner >= 0 ? {runner: lines[runner].id, ...(feeShare > 0 ? {feeSubsidy: feeShare} : {})} : {}),
         reason: enabled ? `合单达到 ${rm(merchant.minimumSubtotal)} 起送门槛，${enabled} 位成员单点无法起送。`
           : `All ${lines.length} can collect at ${pickup} and together save ${rm(comparableSaving)} against their best solo prices.`};
       if (assistant) {

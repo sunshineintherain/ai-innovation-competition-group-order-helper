@@ -61,7 +61,7 @@ function createHarness() {
   };
 }
 
-test('1. 引擎：取餐人这一单不分摊配送费，其他成员金额不变，组内记录取餐人与取餐补贴', () => {
+test('1. 引擎：主动认领只派活不补贴；平台补贴只在「本来没人愿意」时生效', () => {
   const plain = evaluate({
     merchants: [merchant],
     requests: [
@@ -75,7 +75,8 @@ test('1. 引擎：取餐人这一单不分摊配送费，其他成员金额不�
   assert.equal(plain.groups[0].runner, undefined);
   assert.deepEqual(plain.groups[0].rows.map(row => row.pay), [800, 800]);
 
-  const picked = evaluate({
+  // 主动认领：记下取餐人，配送费照旧大家一起分
+  const proactive = evaluate({
     merchants: [merchant],
     requests: [
       {...requestBase, id: 'r1', owner: 'u1', alias: '阿狸', date: '2026-12-01', willPickup: true},
@@ -83,17 +84,30 @@ test('1. 引擎：取餐人这一单不分摊配送费，其他成员金额不�
     ],
     now: engineNow,
   });
-  const group = picked.groups[0];
+  assert.equal(proactive.groups[0].runner, 'r1');
+  assert.equal(proactive.groups[0].feeSubsidy, undefined);
+  assert.deepEqual(proactive.groups[0].rows.map(row => row.pay), [800, 800]);
+  assert.equal(proactive.groups[0].total, 1600);
+
+  // 平台补贴请人：取餐人这一单不分摊配送费，其他人金额不变
+  const incentivized = evaluate({
+    merchants: [merchant],
+    requests: [
+      {...requestBase, id: 'r1', owner: 'u1', alias: '阿狸', date: '2026-12-01', willPickup: true, pickupIncentive: true},
+      {...requestBase, id: 'r2', owner: 'u2', alias: '大熊', date: '2026-12-01'},
+    ],
+    now: engineNow,
+  });
+  const group = incentivized.groups[0];
   assert.equal(group.runner, 'r1');
   assert.equal(group.feeSubsidy, 150);
   assert.equal(group.rows.find(row => row.id === 'r1').pay, 650);
   assert.equal(group.rows.find(row => row.id === 'r2').pay, 800);
   assert.equal(group.total, 1450);
-  // 补贴只是平台少收的部分，成员合计与实际收款一致
   assert.equal(group.total, group.rows.reduce((sum, row) => sum + row.pay, 0));
 });
 
-test('2. 看板：取餐意愿只接受布尔值，认领后成团按取餐人免配送费分摊', () => {
+test('2. 看板：取餐意愿只接受布尔值；主动认领后成团不产生补贴', () => {
   const harness = createHarness();
   syncMemberCatalog(harness.state.members, merchant);
 
@@ -120,13 +134,12 @@ test('2. 看板：取餐意愿只接受布尔值，认领后成团按取餐人�
   assert.ok(group);
   assert.equal(group.status, 'complete');
   assert.equal(group.runner, 'req-a');
-  assert.equal(group.feeSubsidy, 150);
-  assert.equal(group.rows.find(row => row.id === 'req-a').pay, 650);
-  assert.equal(group.rows.find(row => row.id === 'req-b').pay, 800);
-  assert.equal(group.total, 1450);
+  assert.equal(group.feeSubsidy, undefined);
+  assert.deepEqual(group.rows.map(row => row.pay), [800, 800]);
+  assert.equal(group.total, 1600);
 });
 
-test('3. 看板：已成一单的拼单再有人认领时不改动任何金额，只登记取餐人', () => {
+test('3. 看板：本来没人愿意、成单后才有人认领时，平台按配送费份额报销且不改任何金额', () => {
   const harness = createHarness();
   syncMemberCatalog(harness.state.members, merchant);
 
@@ -148,12 +161,44 @@ test('3. 看板：已成一单的拼单再有人认领时不改动任何金额�
 
   const after = harness.state.members.demo.groups.find(g => g.status === 'complete');
   assert.equal(after.runner, 'req-b');
+  assert.equal(after.pickupRebate, 150);
   assert.equal(after.feeSubsidy, undefined);
   assert.deepEqual(after.rows.map(row => row.pay), paysBefore);
   assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-b').willPickup, true);
 });
 
-test('4. 助手：claim_pickup 把取餐意愿写进自己的订单；明确拒绝时记下不再追问', async () => {
+test('4. 看板：还没成单时有人接手取餐，平台补贴生效且只影响取餐人', () => {
+  const harness = createHarness();
+  syncMemberCatalog(harness.state.members, merchant);
+
+  // awaitHost 让这一单停在「等发起人确认」，不会自动成单
+  memberAction(harness.state.members, userA, {
+    type: 'save',
+    request: {...requestBase, awaitHost: true},
+  }, {assistant: true, newId: 'req-a'});
+  memberAction(harness.state.members, userB, {
+    type: 'save',
+    request: {...requestBase},
+  }, {assistant: true, newId: 'req-b'});
+
+  const pending = harness.state.members.demo.groups.find(g => g.ids.includes('req-a'));
+  assert.ok(pending);
+  assert.equal(pending.status, 'proposed');
+  assert.equal(pending.runner, undefined);
+  assert.equal(pending.feeSubsidy, undefined);
+
+  memberAction(harness.state.members, userB, {type: 'pickup-volunteer', id: 'req-b'});
+
+  const after = harness.state.members.demo.groups.find(g => g.ids.includes('req-a'));
+  assert.equal(after.runner, 'req-b');
+  assert.equal(after.feeSubsidy, 150);
+  assert.equal(after.rows.find(row => row.id === 'req-a').pay, 800);
+  assert.equal(after.rows.find(row => row.id === 'req-b').pay, 650);
+  assert.equal(after.total, 1450);
+  assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-b').pickupIncentive, true);
+});
+
+test('5. 助手：claim_pickup 把取餐意愿写进自己的订单；明确拒绝时记下不再追问', async () => {
   const harness = createHarness();
   syncMemberCatalog(harness.state.members, merchant);
   memberAction(harness.state.members, userA, {
@@ -174,7 +219,7 @@ test('4. 助手：claim_pickup 把取餐意愿写进自己的订单；明确拒�
       }
       return {
         content: '',
-        toolCalls: [{id: 'r1', name: 'reply_to_user', arguments: JSON.stringify({message: '行，这单你去拿，你不用分摊配送费。', follow_up_question: '还有想拼的吗？'})}],
+        toolCalls: [{id: 'r1', name: 'reply_to_user', arguments: JSON.stringify({message: '行，这单你去拿。', follow_up_question: '还有想拼的吗？'})}],
         model: 'mock',
       };
     },
@@ -227,7 +272,7 @@ test('4. 助手：claim_pickup 把取餐意愿写进自己的订单；明确拒�
   assert.equal(harness.state.assistant[userA.id].willPickup, false);
 });
 
-test('5. 上下文：订单状态带取餐信息；成单后没人认领时通知同学去认领', () => {
+test('6. 上下文：订单状态带取餐信息；成单后没人认领时通知同学去认领', () => {
   const harness = createHarness();
   syncMemberCatalog(harness.state.members, merchant);
   ensureDraft(harness.state, userA);

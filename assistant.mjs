@@ -211,6 +211,7 @@ export function matches(state, user) {
         total: group.total,
         runner: group.runner ? orders.find(order => order?.id === group.runner)?.alias ?? null : null,
         feeSubsidy: group.feeSubsidy ?? 0,
+        pickupRebate: group.pickupRebate ?? 0,
         rows: group.rows.map(row => {
           const order = orders.find(order => order.id === row.id);
           const fallbackProducts = [{item: order?.item, qty: order?.qty}, ...(order?.addons ?? [])]
