@@ -51,12 +51,57 @@ const PHONE_INTL_RX = /\+\d[\d ().-]{6,}\d/g;
 const PHONE_BARE_RX = /(?<!\d)(?<![\da-fA-F]-[\da-fA-F]{0,2})(?:01\d[- ]?\d{3,4}[- ]?\d{4}|1[3-9]\d[- ]?\d{4}[- ]?\d{4})(?!\d)/g;
 const EXTERNAL_URL_RX = /https?:\/\/\S+/gi;
 const RM_AMOUNT_RX = /RM\s*(\d+(?:\.\d{1,2})?)/gi;
+// 内部标注只给模型看，绝不能漏到给用户看的话里。
+const INTERNAL_ANNOTATION_RX = /\[\s*(?:报价卡|系统通知|取餐提醒|内部标注|提示)\s*[:：][^\]]*\]|【\s*(?:系统通知|报价卡|取餐提醒)\s*】/g;
 
 export const redactText = value => String(value ?? '')
   .replace(PHONE_INTL_RX, '[联系方式已省略]')
   .replace(PHONE_BARE_RX, '[联系方式已省略]');
 
 export const MAX_MODEL_STEPS = 6;
+
+const CN_DIGITS = '零一二三四五六七八九';
+function chineseNumber(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 99) return null;
+  if (value < 10) return CN_DIGITS[value];
+  const tens = Math.floor(value / 10);
+  const ones = value % 10;
+  return (tens === 1 ? '' : CN_DIGITS[tens]) + '十' + (ones ? CN_DIGITS[ones] : '');
+}
+// 一个金额在人话里的几种写法。助手说「七块五」也算把价报出来了。
+export function priceWordForms(sen) {
+  if (!Number.isFinite(sen)) return [];
+  const forms = new Set([rm(sen)]);
+  const yuan = sen / 100;
+  const whole = Math.floor(yuan);
+  const cents = sen % 100;
+  forms.add(yuan.toFixed(2));
+  forms.add(String(yuan));
+  const cnWhole = whole >= 1 && whole <= 99 ? chineseNumber(whole) : null;
+  if (cnWhole) {
+    if (cents === 0) {
+      forms.add(cnWhole + '块');
+      forms.add(whole + '块');
+    } else {
+      forms.add(cnWhole + '块' + chineseNumber(cents));
+      forms.add(cnWhole + '块' + chineseNumber(cents) + '毛');
+      forms.add(whole + '块' + cents);
+    }
+  }
+  return [...forms];
+}
+function mentionsPrice(text, sen) {
+  if (sen == null || !Number.isFinite(sen)) return false;
+  for (const form of priceWordForms(sen)) {
+    if (/^[0-9.]+$/.test(form)) {
+      const re = new RegExp('(?<![\\d.])' + form.replace('.', '\\.') + '(?![\\d])');
+      if (re.test(text)) return true;
+    } else if (text.includes(form)) {
+      return true;
+    }
+  }
+  return false;
+}
 export const MAX_TOOL_CALLS = 8;
 
 /* ------------------------------------------------------------------ quotes & catalog hints */
@@ -86,24 +131,37 @@ function waitingPeersHint(state, user, prefs) {
 }
 
 function catalogHint(state, prefs) {
-  const rows = [];
-  for (const mode of modes) {
-    const board = state.members[mode];
-    for (const shop of availableMerchants(board)) {
-      for (const item of shop.items.filter(item => itemFits(item, {...prefs, quantity: 1}))) {
-        if (!prefs.product && !prefs.sugar && !prefs.merchant) continue;
-        rows.push({
-          store: shop.name,
-          product: item.name,
-          price: rm(item.price),
-          fee: rm(shop.fee),
-          minimum_order: shop.minimumSubtotal ? rm(shop.minimumSubtotal) : null,
-          pickup_times: availableSlots(shop, board.now),
-        });
+  // 条件卡得太死就会返回空清单，模型拿不到任何线索只能反复瞎搜。
+  // 这里逐级放宽：先按原条件，放宽糖度，再放宽品名，最后放宽店铺。
+  if (!prefs.product && !prefs.sugar && !prefs.merchant) return [];
+  const relaxations = [
+    prefs,
+    {...prefs, sugar: undefined},
+    {...prefs, product: undefined},
+    {...prefs, product: undefined, sugar: undefined},
+    {...prefs, merchant: undefined, product: undefined, sugar: undefined},
+  ];
+  for (const relaxed of relaxations) {
+    const rows = [];
+    for (const mode of modes) {
+      const board = state.members[mode];
+      for (const shop of availableMerchants(board)) {
+        if (relaxed.merchant && !merchantMatches(shop, relaxed.merchant)) continue;
+        for (const item of shop.items.filter(item => itemFits(item, {...relaxed, quantity: 1}))) {
+          rows.push({
+            store: shop.name,
+            product: item.name,
+            price: rm(item.price),
+            fee: rm(shop.fee),
+            minimum_order: shop.minimumSubtotal ? rm(shop.minimumSubtotal) : null,
+            pickup_times: availableSlots(shop, board.now),
+          });
+        }
       }
     }
+    if (rows.length) return rows.slice(0, 8);
   }
-  return rows.slice(0, 8);
+  return [];
 }
 
 function modelQuote(option) {
@@ -689,6 +747,7 @@ export function sanitizeAssistantReply(rawText, {groundedAmounts} = {}) {
   const strippedUrls = [...afterPhone.matchAll(EXTERNAL_URL_RX)].map(m => m[0]);
   const text = afterPhone
     .replace(EXTERNAL_URL_RX, '')
+    .replace(INTERNAL_ANNOTATION_RX, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
@@ -739,6 +798,7 @@ function normalizeQuestionText(q) {
 }
 
 function generateContextualFollowUp({
+  message = '',
   userText = '',
   prefs = {},
   pending = null,
@@ -752,7 +812,10 @@ function generateContextualFollowUp({
     return '等你商量好随时喊我，或者要不要先顺手看看相邻时段和隔壁店的备选？';
   }
   if (orderState === 'complete') {
-    return '需要去「查看订单详情」核对同伴联系方式，或者还想再拼点下午茶小食吗？';
+    // 模型自己已经提过「查看订单详情」就别再重复一遍。
+    return String(message ?? '').includes('查看订单详情')
+      ? '还想再拼点下午茶小食吗？'
+      : '需要去「查看订单详情」核对同伴联系方式，或者还想再拼点下午茶小食吗？';
   }
   if (orderState === 'needs_my_confirmation') {
     return '要我现在帮你同意这位同学加入、直接锁定成单吗？';
@@ -1378,8 +1441,9 @@ export async function runNaturalTurn({
           ...(waitingPeers.length ? {open_waiting_requests: waitingPeers} : {}),
           ...(!options.length
             ? {
-                note: '没有符合全部条件的直接选项，可参考跨时段/跨店/加购推荐或 catalog_hint 建议调整',
+                note: '没有符合全部条件的直接选项。先看 catalog_hint 里每家的 pickup_times：用户要的点不在里面时，只把时间改成最近的可取时段再查一次，别反复换店铺或品名重复搜索。',
                 catalog_hint: catalogHint(state, {...prefs, time: undefined}),
+                requested_time: prefs.time ?? null,
               }
             : {}),
           ...(!prefs.time && !joinOnly ? {note_time: '用户还没给取货时间，发起新拼单需要具体时间才能锁定报价'} : {}),
@@ -1614,7 +1678,29 @@ export async function runNaturalTurn({
         messages.push({role: 'tool', tool_call_id: call.id, content: serialized});
       }
     }
+    // 步数用完也别把用户晾着：拿这一轮已经查到的报价直接回话。
+    const exhausted = exhaustedReply();
+    if (exhausted) {
+      trace.error = '模型用完本轮查询次数，已改用本轮查到的报价回复';
+      return exhausted;
+    }
     throw Error('模型超过本轮步骤上限');
+  }
+
+  function exhaustedReply() {
+    const known = Object.values(turn.known).filter(option => option && option.ref);
+    if (!known.length) return null;
+    const best = [...known].sort((a, b) => (a.pay ?? Infinity) - (b.pay ?? Infinity))[0];
+    return {
+      message:
+        `我把这轮能查的都翻了一遍：${best.store}的${best.product}（${best.time}，${rm(best.pay)}）` +
+        (best.type === 'join'
+          ? '，现在有人在上头等，加进去就成团。'
+          : '，可以先发起，等同学一起分摊配送费。') +
+        '要我按这个帮你办吗？',
+      show: [best.ref],
+      pendingRef: best.ref,
+    };
   }
 
   async function buttonTurn() {
@@ -1693,8 +1779,16 @@ export async function runNaturalTurn({
     const draft = state.assistant[user.id];
     const changes = localChanges(text, turn.prefs, state);
     turn.prefs = {...turn.prefs, ...changes};
-    const options = listOptions(state, user, turn.prefs, {joinOnly: !turn.prefs.time});
+    let options = listOptions(state, user, turn.prefs, {joinOnly: !turn.prefs.time});
     for (const option of options) turn.known[option.ref] = option;
+    if (!options.length) {
+      // 模型这轮把条件聊偏了，但手上已经查到过报价：拿已知报价回话，
+      // 别跟用户说「没查到」。
+      const remembered = Object.values(turn.known)
+        .filter(option => option && option.ref)
+        .sort((a, b) => (a.pay ?? Infinity) - (b.pay ?? Infinity));
+      options.push(...remembered.slice(0, 2));
+    }
 
     const hasSameTimeJoin = options.some(o => o.type === 'join' && (!turn.prefs.time || o.time === turn.prefs.time));
     const crossTime = turn.prefs.time && !hasSameTimeJoin
@@ -1789,7 +1883,18 @@ export async function runNaturalTurn({
     const draft = next.assistant[user.id];
     if (draft.messageIds.includes(messageId)) return {commit: false};
     const known = {...draft.known, ...turn.known};
-    const show = [...new Set((reply.show ?? []).filter(ref => known[ref]))].slice(0, 3);
+    // 模型偶尔只把价格写进话里、忘了挂报价卡。只要店名和金额都出现在回复里，
+    // 就说明用户确实看到了报价：这张卡算「已展示」，别再拦着不让他下单。
+    const quoted = Object.values(known)
+      .filter(option => {
+        const named = committed.message.includes(option.store) ||
+          (option.store.length >= 2 && committed.message.includes(option.store.slice(0, 2)));
+        if (!named) return false;
+        return mentionsPrice(committed.message, option.pay) ||
+          (option.estimate != null && mentionsPrice(committed.message, option.estimate));
+      })
+      .map(option => option.ref);
+    const show = [...new Set([...(reply.show ?? []).filter(ref => known[ref]), ...quoted])].slice(0, 3);
     let pending = resolvedPending;
     if (reply.pendingRef && known[reply.pendingRef] && !turn.wrote?.result.ok && finalStatus.state !== 'needs_my_confirmation') {
       pending = {kind: 'option', ref: reply.pendingRef};
@@ -1811,7 +1916,7 @@ export async function runNaturalTurn({
       .map(option => option.ref);
 
     const presented = [
-      ...new Set([...draft.presented, ...show, ...turn.checked, ...mentioned, ...(pending?.ref ? [pending.ref] : [])]),
+      ...new Set([...draft.presented, ...show, ...turn.checked, ...mentioned, ...quoted, ...(pending?.ref ? [pending.ref] : [])]),
     ].slice(-24);
     const keep = new Set([...presented, ...Object.keys(turn.known)]);
     draft.known = Object.fromEntries(Object.entries(known).filter(([ref]) => keep.has(ref)).slice(-48));
