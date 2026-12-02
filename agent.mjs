@@ -4,6 +4,7 @@ import {
   builtInPrompt,
   legacySystem,
   defaultChatStrategyPrompt,
+  supersededChatPrompts,
   CHAT_SECURITY_GUARDRAILS,
   composeChatSystemPrompt,
 } from './agent-default.mjs';
@@ -24,7 +25,7 @@ function initialChatPrompt(now = new Date().toISOString()){
     draft:{system:defaultChatStrategyPrompt},
     versions:[{id:1,system:defaultChatStrategyPrompt,createdAt:now}],
     publishedId:1,
-    defaultsVersion:1,
+    defaultsVersion:4,
   };
 }
 
@@ -40,8 +41,19 @@ export function ensureChatPrompt(state){
     state.chatPrompt = initialChatPrompt();
     return true;
   }
-  if (!(cp.defaultsVersion >= 1)) {
-    cp.defaultsVersion = 1;
+  if (!(cp.defaultsVersion >= 4)) {
+    // 提示词默认值升级：只在用户还没自己改过的时候替换，不覆盖他们的编辑。
+    const published = cp.versions.find(v => v.id === cp.publishedId);
+    const superseded = text => supersededChatPrompts.includes(text);
+    const draftIsDefault = superseded(cp.draft?.system);
+    const publishedIsDefault = superseded(published?.system);
+    cp.defaultsVersion = 4;
+    if (draftIsDefault) cp.draft.system = defaultChatStrategyPrompt;
+    if (publishedIsDefault) {
+      const id = Math.max(0, ...cp.versions.map(v => v.id)) + 1;
+      cp.versions.push({id, system: defaultChatStrategyPrompt, createdAt: new Date().toISOString()});
+      cp.publishedId = id;
+    }
     return true;
   }
   return false;

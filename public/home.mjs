@@ -255,6 +255,8 @@ function boardView() {
       if(confirm('撤回这条请求？已有的拼单方案会重新计算。')) busy(trigger,async()=>{
         await change({type:'withdraw',id:r.id}); if(editId===r.id) resetEditor();notify('已撤回请求。');
       });
+    }else if(trigger.dataset.do==='pickup') busy(trigger,async()=>{
+      await change({type:'pickup-volunteer',id:r.id});notify('已登记：这单你去拿，你不用分摊配送费。');
     }else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
       await change({type:'confirm',id:r.id,key:trigger.closest('[data-key]').dataset.key});notify('已确认自己的金额和取餐时间。');
     });
@@ -303,6 +305,16 @@ function renderOrders(){
   if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';
 }
+function pickupSection(g,r){
+  if(g.runnerAlias){
+    const subsidy=g.feeSubsidy?` · 免配送费分摊 ${rm(g.feeSubsidy)}`:'';
+    const rebate=g.pickupRebate?` · 平台取餐补贴 ${rm(g.pickupRebate)}`:'';
+    const note=g.feeSubsidy||g.pickupRebate?'（平台承担他那一份配送费）':'（配送费照旧大家一起分）';
+    return `<p class="meta">取餐人：${esc(g.runnerAlias)}${subsidy}${rebate}${note}。</p>`;
+  }
+  return `<p class="question"><b>还差一个去拿的人</b><br>帮忙去店里把整单拿回来，平台把配送费那部分补给你。</p>
+  <div class="button-row">${button('我来帮忙取','pickup','solid')}</div>`;
+}
 function proposal(g,r){
   const own=g.rows.find(row=>row.id===r.id);
   return `<section class="match" data-key="${esc(g.key)}"><h3>${g.status==='complete'?'全员已确认':'拼单方案'}</h3>
@@ -319,7 +331,7 @@ function proposal(g,r){
       <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`;
     }).join('')}
     </tbody><tfoot><tr class="total"><th scope="row">合计</th><td>${rm(g.total)}</td><td>${savingLabel(g.saving)}</td><td></td></tr></tfoot>
-    </table></div>${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
+    </table></div>${pickupSection(g,r)}${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
       r.assistant || g.choices?.length>1?'等待聊天中的优惠选择':button('确认我的方案','confirm','solid')}</section>`;
 }
 setInterval(async()=>{

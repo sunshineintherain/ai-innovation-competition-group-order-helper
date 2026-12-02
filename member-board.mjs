@@ -58,6 +58,9 @@ export function memberAction(board, user, action, {assistant = false, newId} = {
       throw Error('请在 AI 拼单助手中修改这条请求。');
     transact(target, {type: 'save', request: {...input, id, date, assistant}}, user);
     if (source && source !== target) transact(source, {type: 'withdraw', id});
+  } else if (action?.type === 'pickup-volunteer') {
+    const source = ownRequest(board, user, action.id);
+    transact(source, {type: 'volunteer', id: action.id});
   } else if (action?.type === 'withdraw' || action?.type === 'confirm') {
     const source = ownRequest(board, user, action.id);
     transact(source, action);
@@ -94,9 +97,10 @@ export function memberView(board, user, contacts) {
           name: shop?.items.find(i => i.id === pid)?.name ?? pid,
           qty: pqty,
         }));
-        return {...row, alias, item, qty, addons, products};
+        return {...row, alias, item, qty, addons, products, pickup: group.runner === row.id};
       });
-      result.groups.push({...group, rows, ...(group.status === 'complete' && contacts ? {contacts: contacts(s, group)} : {})});
+      const runnerAlias = group.runner ? s.requests.find(r => r.id === group.runner)?.alias ?? null : null;
+      result.groups.push({...group, rows, runnerAlias, ...(group.status === 'complete' && contacts ? {contacts: contacts(s, group)} : {})});
     }
   }
   return result;
