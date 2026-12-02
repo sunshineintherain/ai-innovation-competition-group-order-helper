@@ -234,7 +234,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       ${esc(match.date)} · ${esc(match.pickup)} 取货 · ${esc(match.point)}</p>
       <ul class="match-summary">${match.rows.map(row => `<li>${row.mine ? '我的订单' : '对方的订单'} ·
       ${row.products.map(item => esc(item.name) + ' × ' + item.qty).join('、')} · ${rm(row.pay)}</li>`).join('')}</ul>
-      <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${renderContacts(match.contacts, esc)}`;
+      <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${match.runner
+      ? `<p class="meta">取餐人：${esc(match.runner)}${match.feeSubsidy ? ` · 取餐补贴 ${rm(match.feeSubsidy)}` : ''}。帮忙取的那位这一单不用分摊配送费。</p>`
+      : '<p class="meta">还缺一个去店里帮忙拿的人。</p>'}${renderContacts(match.contacts, esc)}`;
     if (content.dataset.content !== html) {
       content.innerHTML = html;
       content.dataset.content = html;
@@ -308,6 +310,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     } else {
       if (chat.pending?.kind === 'confirm') {
         buttons += `<button type="button" class="chat-choice" data-card-op="confirm"><span>确认成单</span><small>同意对方加入你的拼单</small></button>`;
+      }
+      if (chat.status?.pickup?.needed) {
+        buttons += `<button type="button" class="chat-choice" data-pickup-claim><span>我来帮忙取</span><small>这单你去拿，不用分摊配送费</small></button>`;
       }
       if (chat.matched && data.matches?.length) {
         buttons += `<button type="button" class="chat-choice" data-open-latest-match><span>查看订单详情与联系方式</span><small>打开配对订单和对方 WhatsApp</small></button>`;
@@ -480,6 +485,10 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     const starter = event.target.closest('[data-starter]');
     if (starter) {
       askAgentWithPrompt(starter.dataset.starter);
+      return;
+    }
+    if (event.target.closest('[data-pickup-claim]')) {
+      askAgentWithPrompt('这单我来帮忙拿');
       return;
     }
     onCardClick(event);

@@ -176,11 +176,13 @@ export function orderStatus(state, userId, orderId) {
       time: order.earliest,
       point: order.point,
       role: order.targetPeer ? 'joiner' : 'host',
+      willPickup: order.willPickup === true,
     };
     const group = board.groups.find(group => group.ids.includes(order.id));
     if (group) {
       const partnerId = group.ids.find(id => id !== order.id);
       const partner = board.requests.find(request => request.id === partnerId);
+      const runnerRequest = group.runner ? board.requests.find(request => request.id === group.runner) : null;
       Object.assign(base, {
         partner: partner?.alias,
         partnerId,
@@ -188,6 +190,13 @@ export function orderStatus(state, userId, orderId) {
         groupKey: group.key,
         pickup: group.pickup,
         total: group.total,
+        pickupRunner: runnerRequest?.alias ?? null,
+        pickupNeeded: !group.runner,
+        pickupFeeWaived: Boolean(group.feeSubsidy),
+        pickupSubsidy: group.feeSubsidy ?? 0,
+        pickupMembers: group.ids
+          .map(id => board.requests.find(request => request.id === id)?.alias)
+          .filter(Boolean),
       });
       if (group.status === 'complete') return {...base, state: 'complete'};
       return {
@@ -232,12 +241,35 @@ function modelStatus(status) {
           ...(partner ? {partner_nickname: partner} : {}),
         }
       : {}),
+    ...(status.willPickup !== undefined
+      ? {
+          pickup: {
+            i_volunteered: Boolean(status.willPickup),
+            runner: status.pickupRunner ?? null,
+            needed: Boolean(status.pickupNeeded),
+            fee_waived: Boolean(status.pickupFeeWaived),
+            subsidy_rm: status.pickupSubsidy ? rm(status.pickupSubsidy) : null,
+            members: status.pickupMembers ?? [],
+            note: 'needed=true 表示这单还缺一个愿意帮忙去店里把整单拿回来的人。认领的人这一单不用分摊配送费，其他成员金额不变。',
+          },
+        }
+      : {}),
   };
 }
 
 function publicStatus(status) {
   const {state, store, product, quantity, addons, time, point, pay, partner, role, pickup, mode} = status;
-  return {state, store, product, quantity, addons: addons ?? [], time: pickup ?? time, point, pay, partner, role, mode};
+  return {
+    state, store, product, quantity, addons: addons ?? [], time: pickup ?? time, point, pay, partner, role, mode,
+    orderId: status.orderId,
+    pickup: {
+      runner: status.pickupRunner ?? null,
+      needed: Boolean(status.pickupNeeded),
+      feeWaived: Boolean(status.pickupFeeWaived),
+      subsidy: status.pickupSubsidy ?? 0,
+      mine: Boolean(status.willPickup),
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ drafts and notices */
@@ -256,7 +288,14 @@ function legacyPreferences(state, previous) {
 }
 
 function signature(status) {
-  return [status.state, status.groupKey ?? '', status.partnerId ?? '', status.orderId ?? ''].join('|');
+  return [
+    status.state,
+    status.groupKey ?? '',
+    status.partnerId ?? '',
+    status.orderId ?? '',
+    status.pickupRunner ?? '',
+    status.pickupNeeded ? 'need-pickup' : '',
+  ].join('|');
 }
 
 export function ensureDraft(state, user) {
@@ -298,6 +337,9 @@ export function ensureDraft(state, user) {
 }
 
 function notice(draft, kind, text) {
+  // 同一条通知不重复刷屏（重新报价会让签名变化，可能再次触发同一条通知）。
+  const last = draft.history[draft.history.length - 1];
+  if (last?.role === 'notice' && last.kind === kind && last.text === text) return;
   draft.history = [...draft.history, {role: 'notice', kind, text, at: Date.now()}].slice(-40);
   draft.revision++;
 }
@@ -336,7 +378,12 @@ export function syncNatural(state, actorId) {
       } else if (status.state === 'waiting_partner_confirmation') {
         notice(draft, 'candidate', `你已成为${place}的候选成员，等发起人同意后成单。`);
       } else if (status.state === 'complete') {
-        notice(draft, 'complete', `成单了！${place}已满 2 人，你应付 ${rm(status.pay)}，在${status.point}取货。点「查看订单详情」可以看到 ${status.partner} 的 WhatsApp。`);
+        const pickupLine = status.pickupNeeded
+          ? '这单还差一个愿意帮忙去店里把整单拿回来的人，你顺路的话回我一句就行，帮忙取的那位这单不用分摊配送费。'
+          : status.pickupRunner
+            ? `取餐人是 ${status.pickupRunner}。`
+            : '';
+        notice(draft, 'complete', `成单了！${place}已满 2 人，你应付 ${rm(status.pay)}，在${status.point}取货。点「查看订单详情」可以看到 ${status.partner} 的 WhatsApp。${pickupLine}`);
       } else if (status.state === 'waiting' && ['needs_my_confirmation', 'waiting_partner_confirmation'].includes(before)) {
         notice(draft, 'partner-left', `刚才申请加入的同学退出了，${place}重新回到等待中，有人加入我会马上告诉你。`);
       } else if (status.state === 'gone' && before !== 'gone') {
@@ -549,6 +596,21 @@ export const agentTools = [
       name: 'cancel_my_order',
       description: '撤回用户尚未成单的拼单或加入申请。仅当用户在本轮明确要求撤回或退出时调用。',
       parameters: {type: 'object', properties: {user_words: {type: 'string'}}, required: ['user_words']},
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'claim_pickup',
+      description: '记录用户是否愿意帮忙去店里把整单拿回来（取餐人）。取餐人这一单不用分摊配送费，其他成员金额不变。用户本轮明确答应或明确拒绝时调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          willing: {type: 'boolean', description: 'true=愿意帮忙取；false=不愿意（例如说自己不方便）'},
+          user_words: {type: 'string', description: '原样摘录用户本轮表达意愿的原话'},
+        },
+        required: ['willing', 'user_words'],
+      },
     },
   },
   {
@@ -962,6 +1024,7 @@ function executeWrite(next, user, draft, op, snap, expected) {
   const keep = status.state === 'waiting' ? draft.orderId : undefined;
   const id = keep ?? randomUUID();
   const request = {...option.order, id: keep, ...(op === 'join' ? {awaitHost: true} : {})};
+  if (draft.willPickup === true) request.willPickup = true;
   delete request.owner;
   delete request.alias;
   if (op === 'start') delete request.targetPeer;
@@ -1094,11 +1157,23 @@ function historyMessages(draft) {
 function businessContext(state, user, draft) {
   const shown = draft.presented.map(ref => draft.known[ref]).filter(Boolean);
   const pending = draft.pending?.kind === 'option' ? draft.known[draft.pending.ref] : null;
+  const status = orderStatus(state, user.id, draft.orderId);
   return {
     conditions: modelPrefs(draft.prefs),
     shown_options: shown.slice(-8).map(modelQuote),
     pending: pending ? modelQuote(pending) : draft.pending?.kind === 'confirm' ? '等待用户同意申请加入的同学' : null,
-    my_order: modelStatus(orderStatus(state, user.id, draft.orderId)),
+    my_order: modelStatus(status),
+    pickup: {
+      i_volunteered: Boolean(status.willPickup),
+      i_declined: draft.pickupDeclined === true,
+      runner: status.pickupRunner ?? null,
+      members: status.pickupMembers ?? [],
+      needed: Boolean(status.pickupNeeded),
+      fee_waived: Boolean(status.pickupFeeWaived),
+      subsidy_rm: status.pickupSubsidy ? rm(status.pickupSubsidy) : null,
+      incentive: '认领取餐的人这一单不用分摊配送费，其他成员的金额不变。',
+      how_to_claim: '用户答应帮忙取时调用 claim_pickup（willing=true）；用户明确拒绝时调用 claim_pickup（willing=false），并且别再追问。',
+    },
     note: '金额单位 RM。目录中 demo=true 为演示店铺，使用固定的演示日期。',
   };
 }
@@ -1354,14 +1429,64 @@ export async function runNaturalTurn({
         };
       }
 
-      case 'get_status':
+      case 'get_status': {
+        const status = orderStatus(state, user.id, state.assistant[user.id].orderId);
         return {
-          my_order: modelStatus(orderStatus(state, user.id, state.assistant[user.id].orderId)),
+          my_order: modelStatus(status),
+          pickup: {
+            i_volunteered: state.assistant[user.id].willPickup === true,
+            runner: status.pickupRunner ?? null,
+            needed: Boolean(status.pickupNeeded),
+            members: status.pickupMembers ?? [],
+          },
           recent_notices: state.assistant[user.id].history
             .filter(entry => entry.role === 'notice')
             .slice(-3)
             .map(entry => entry.text),
         };
+      }
+
+      case 'claim_pickup': {
+        const willing = args.willing !== false;
+        const words = typeof args.user_words === 'string' ? args.user_words.trim() : '';
+        if (!words || !normalized(text).includes(normalized(words))) {
+          return {ok: false, error: 'not_authorized', detail: 'user_words 必须原样摘自用户本轮消息'};
+        }
+        if (hesitation.test(text) || questionOnly(text)) {
+          return {ok: false, error: 'not_authorized', detail: '用户这句话是在犹豫或提问，不能替他登记取餐意愿'};
+        }
+        try {
+          const outcome = write(next => {
+            const draft = next.assistant[user.id];
+            if (!willing) {
+              draft.willPickup = false;
+              draft.pickupDeclined = true;
+              return {commit: true, result: {ok: true, done: 'declined', detail: '已记下用户不愿意帮忙取餐，别再追问。'}};
+            }
+            draft.pickupDeclined = false;
+            const orderId = draft.orderId;
+            const status = orderStatus(next, user.id, orderId);
+            if (orderId && status.state !== 'none' && status.state !== 'gone') {
+              memberAction(next.members, user, {type: 'pickup-volunteer', id: orderId});
+              draft.willPickup = true;
+              return {
+                commit: true,
+                result: {
+                  ok: true,
+                  done: 'claimed',
+                  detail: '已登记该用户愿意帮忙取餐。',
+                  my_order: modelStatus(orderStatus(next, user.id, orderId)),
+                },
+              };
+            }
+            draft.willPickup = true;
+            return {commit: true, result: {ok: true, done: 'noted', detail: '已记下：等用户下单时他会帮忙取餐。'}};
+          });
+          return outcome;
+        } catch (error) {
+          return {ok: false, error: 'pickup_failed', detail: error.message};
+        }
+      }
 
       case 'start_group':
         return guardedWrite('start', args);

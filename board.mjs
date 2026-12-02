@@ -117,6 +117,9 @@ function cleanRequest(s,input,actor){
     }
     requireValue(input.text==null || (typeof input.text==='string' && input.text.length<=2000),'需求原文最多 2000 个字符。');
     r.text=input.text??'';
+    // 是否愿意帮忙去店里把整单取回来（取餐人）。取餐人不参与配送费分摊。
+    requireValue(input.willPickup==null || typeof input.willPickup==='boolean','取餐意愿必须是布尔值。');
+    if(input.willPickup===true) r.willPickup=true;
     if(input.assistant === true){
       r.assistant=true;
       if (input.manualMatch === true) r.manualMatch=true;
@@ -193,6 +196,22 @@ export function transact(s,a,actor){
       requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(a.id)),'配对成功的请求已锁定。');
       s.requests=s.requests.filter(r=>r.id!==a.id);
       refresh(s,'Withdrew one request and checked the remaining requests.',new Set([a.id]));break;
+    }
+    case 'volunteer': {
+      const request=s.requests.find(r=>r.id===a.id);
+      requireValue(request,'这条拼单请求不存在。');
+      if(request.willPickup) return s;
+      request.willPickup=true;
+      const settled=s.groups.find(g=>g.assistant&&g.status==='complete'&&g.ids.includes(request.id));
+      if(settled){
+        // 已成单的拼单不再改动金额，只登记谁愿意帮忙取餐。
+        if(!settled.runner) settled.runner=request.id;
+        log(s,request.alias+' 愿意帮忙取餐。');
+        s.version=randomUUID();
+        break;
+      }
+      refresh(s,request.alias+' 愿意帮忙取餐。',new Set([request.id]));
+      break;
     }
     case 'confirm':{
       const g=s.groups.find(g=>g.key===a.key);

@@ -235,7 +235,12 @@ export function evaluate({merchants, requests, now}) {
         continue;
       }
       const bill = {...pricing, ...options[0]};
-      const payments = allocate(bill.total, lines);
+      // 取餐人（愿意帮忙把整单拿回来的那位）不参与配送费分摊，差额记为平台补贴，
+      // 其他成员的金额保持不变，因此不会影响他们已经看到的报价。
+      const runnerIndex = lines.findIndex(line => line.willPickup === true);
+      const runner = runnerIndex >= 0 && lines.length > 1 ? runnerIndex : -1;
+      const feeShare = runner >= 0 ? allocate(merchant.fee, lines)[runnerIndex] : 0;
+      const payments = allocate(bill.total, lines).map((pay, i) => (i === runner ? pay - feeShare : pay));
       const rows = lines.map((line, i) => ({
         id: line.id, solo: line.solo.total ?? null, pay: payments[i],
         saving: line.solo.minimumShortfall ? null : line.solo.total - payments[i],
@@ -272,15 +277,16 @@ export function evaluate({merchants, requests, now}) {
         .filter(offer => offer.end.slice(0,10) === now.slice(0,10)).map(offer => minute(offer.end.slice(11))));
       const offer = bill.offers.map(offer => offer.name).join(' + ') || (enabled ? '达到最低起送金额' : 'Shared order fee');
       const group = {ids: rows.map(row => row.id), pickup, until: clock(to), deadline: clock(deadline),
-        offer, offerIds: bill.offers.map(rule => rule.id), total: bill.total, saving: enabled ? null : comparableSaving, rows,
+        offer, offerIds: bill.offers.map(rule => rule.id), total: sum(payments), saving: enabled ? null : comparableSaving, rows,
+        ...(runner >= 0 ? {runner: lines[runner].id, feeSubsidy: feeShare} : {}),
         reason: enabled ? `合单达到 ${rm(merchant.minimumSubtotal)} 起送门槛，${enabled} 位成员单点无法起送。`
           : `All ${lines.length} can collect at ${pickup} and together save ${rm(comparableSaving)} against their best solo prices.`};
       if (assistant) {
         group.assistant = true;
         group.automatic = automatic;
         group.choices = options.map(option => ({
-          id:option.id, name:option.offers.map(offer=>offer.name).join(' + '), total:option.total,
-          payments:allocate(option.total, lines),
+          id:option.id, name:option.offers.map(offer=>offer.name).join(' + '), total:option.total - feeShare,
+          payments:allocate(option.total, lines).map((pay, i) => (i === runner ? pay - feeShare : pay)),
         }));
         if (!automatic) group.choices = group.choices.filter(option => lines.every((line,i) => {
           const pay = option.payments[i];
