@@ -73,7 +73,7 @@ function startSession(req, account) {
 }
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json'};
 const staticFiles = new Map([['/','public/home.html'],['/demo','public/index.html']]);
-for (const name of ['app.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','assistant-ui.mjs','admin.mjs','session.mjs'])
+for (const name of ['app.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
@@ -121,7 +121,7 @@ async function handleNaturalMessage(req,user,body) {
   }
   const action=body.action && typeof body.action==='object' && !Array.isArray(body.action) &&
     typeof body.action.op==='string' && Object.hasOwn(cardLabels,body.action.op) ?
-    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{})} : null;
+    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{}), checkout:body.action.checkout} : null;
   let text=typeof body.text==='string'?body.text.trim():'';
   if (body.type==='retry-natural') {
     if (!draft || draft.workflow!=='natural' || !draft.lastUserText) fail(409,'没有可重试的消息。');
@@ -144,7 +144,7 @@ async function handleNaturalMessage(req,user,body) {
   } : null;
   const promptConfig=resolveChatPrompt(state.agent,{draft:false});
   const promise=runNaturalTurn({
-    user,text,messageId:body.messageId,action,promptConfig,
+    user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,
     read:()=>{ advance(); return state; },
     write:(fn)=>{
       const next=structuredClone(state);

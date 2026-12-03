@@ -1,3 +1,4 @@
+import {normalizeHandoff} from './public/order-checkout.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {validateCatalog} from './catalog.mjs';
@@ -110,6 +111,11 @@ function cleanRequest(s,input,actor){
     r.owner=actor.id;
     r.point=merchant?.point;
     r.minSaving=input.minSaving??0;
+    if (input.handoff != null) {
+      requireValue(typeof input.handoff==='string' &&
+        normalizeHandoff('custom',input.handoff)===input.handoff,'请输入有效的交接地点（最多 80 个字）。');
+      r.handoff=input.handoff;
+    }
     for(const field of ['budgetPerItem','budgetTotal']){
       if(input[field]==null) continue;
       requireValue(uint(input[field],1000000),'预算必须是 0 至 RM10,000 的有效金额。');

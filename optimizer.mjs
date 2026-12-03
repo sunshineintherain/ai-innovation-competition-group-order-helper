@@ -35,6 +35,13 @@ export function availableSlots(shop, now) {
   return times;
 }
 
+export function canPickAt(shop, now, time) {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) &&
+    now.slice(11) >= shop.open && now.slice(11) <= shop.cutoff &&
+    minutes(time) >= minutes(now.slice(11)) + shop.prep &&
+    time <= shop.close && (!shop.pickupSlots || shop.pickupSlots.includes(time));
+}
+
 export function normalizeAddons(shop, rawAddons, baseItemId = null, baseQty = 0) {
   if (!shop || !Array.isArray(rawAddons) || !rawAddons.length) return [];
   const merged = new Map();
@@ -275,7 +282,7 @@ export function revalidate(state, user, snap) {
 
   const order = {...snap.order, owner: user.id, alias: user.name};
   delete order.targetPeer;
-  if (!availableSlots(shop, board.now).includes(order.earliest)) {
+  if (order.date !== board.now.slice(0,10) || !canPickAt(shop, board.now, order.earliest)) {
     return {status: 'unavailable', why: '该取货时段已过或已关闭'};
   }
   if (typeof inspect(order, shop, board.now) === 'string') {
