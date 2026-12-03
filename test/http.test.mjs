@@ -51,6 +51,12 @@ async function installation(t) {
   return {client,file,password,restart:async()=>{await stop();await start();}};
 }
 
+function checkoutFor(chat, overrides={}) {
+  const terms=chat?.pending;
+  assert.ok(terms?.time && terms?.point);
+  return {time:terms.time,point:terms.point,groupKey:terms.groupKey,meeting:'merchant',...overrides};
+}
+
 function assistant(client) {
   return {
     view:()=>client('/api/assistant'),
@@ -63,12 +69,12 @@ function assistant(client) {
         messageId,
       },status);
     },
-    async card(op,ref,status=200,messageId=randomUUID()) {
+    async card(op,ref,status=200,messageId=randomUUID(), overrides={}) {
       const {chat}=await client('/api/assistant');
       return client('/api/assistant',{
         type:'message',
         ...(chat?{id:chat.id,revision:chat.revision}:{}),
-        action:{op,...(ref?{ref}:{})},
+        action:{op,...(ref?{ref}:{}),...(['start','join','confirm'].includes(op)?{checkout:checkoutFor(chat,overrides)}:{})},
         messageId,
       },status);
     },
@@ -193,11 +199,17 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
   await send(a,'这个好像不错');
   assert.equal((await a('/api/my-board')).requests.length,0);
 
-  // Explicit authorization writes once; replay is idempotent.
-  const started=await send(a,'室友说行，帮我开个拼单');
+  // Typed consent opens checkout; only explicit structured review writes.
+  const awaiting=await send(a,'室友说行，帮我开个拼单');
+  assert.match(awaiting.data.chat.message,/先核对取餐时间和交接位置/);
+  assert.equal((await a('/api/my-board')).requests.length,0);
+  const startReview=awaiting.data.chat;
+  const reviewedBody={type:'message',id:startReview.id,revision:startReview.revision,messageId:randomUUID(),
+    action:{op:'start',ref:startReview.pending.ref,checkout:checkoutFor(startReview)}};
+  await a('/api/assistant',reviewedBody);
   assert.equal((await a('/api/my-board')).requests.length,1);
   assert.equal((await a('/api/my-board')).requests[0].merchant,'residence-milk-tea');
-  await a('/api/assistant',started.body);
+  await a('/api/assistant',reviewedBody);
   assert.equal((await a('/api/my-board')).requests.length,1);
 
   // B searches, checks price (no write), then joins; C tries to join the same now-full order.
@@ -207,26 +219,33 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
   await send(b,'宿舍那个多少钱？');
   assert.equal((await b('/api/my-board')).requests.length,0);
   await send(c,'今晚有没有人一起买奶茶？');
-  const joinedB=await send(b,'可以，算我一个');
+  const joinReview=(await send(b,'可以，算我一个')).data.chat;
+  assert.equal((await b('/api/my-board')).requests.length,0);
+  const joinBody={type:'message',id:joinReview.id,revision:joinReview.revision,messageId:randomUUID(),
+    action:{op:'join',ref:joinReview.pending.ref,checkout:checkoutFor(joinReview)}};
+  const joinedB=await b('/api/assistant',joinBody);
   assert.equal((await b('/api/my-board')).requests.length,1);
-  assert.equal(joinedB.data.chat.status.state,'waiting_partner_confirmation');
-  await b('/api/assistant',joinedB.body);
+  assert.equal(joinedB.chat.status.state,'waiting_partner_confirmation');
+  await b('/api/assistant',joinBody);
   assert.equal((await b('/api/my-board')).requests.length,1);
 
   // C's stale join fails because B already took the seat.
-  const staleC=await send(c,'可以，算我一个');
+  const cPending=(await send(c,'可以，算我一个')).data.chat.pending;
+  const staleC=await assistant(c).card('join',cPending.ref);
   assert.equal((await c('/api/my-board')).requests.length,0);
-  assert.match(staleC.data.chat.message,/已满|名额|未能办理/);
+  assert.match(staleC.chat.message,/已满|名额|未能办理/);
 
   // A proactively receives a join notice without asking, then confirms.
   const aBeforeConfirm=await a('/api/assistant');
   assert.ok(aBeforeConfirm.chat.history.some(e=>e.role==='notice' && e.kind==='needs-confirmation'));
-  const confirmed=await send(a,'好的，同意');
-  assert.equal(confirmed.data.chat.matched,true);
+  const confirmReview=await send(a,'好的，同意');
+  assert.equal(confirmReview.data.chat.matched,false);
+  const confirmed=await assistant(a).card('confirm');
+  assert.equal(confirmed.chat.matched,true);
   const bAfterConfirm=await b('/api/assistant');
   assert.equal(bAfterConfirm.chat.matched,true);
   assert.ok(bAfterConfirm.chat.history.some(e=>e.role==='notice' && e.kind==='complete'));
-  assert.equal(confirmed.data.matches[0].key,bAfterConfirm.matches[0].key);
+  assert.equal(confirmed.matches[0].key,bAfterConfirm.matches[0].key);
   assert.deepEqual((await c('/api/assistant')).matches,[]);
   const state=JSON.parse(await readFile(file,'utf8'));
   assert.equal(state.members.demo.requests.length,2);
@@ -237,10 +256,10 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
   const regD=await d('/api/register',{name:'legacy-migrator',password:'test-password',whatsapp:'+12025550109'},201);
   await send(c,'想喝奶茶，12块以内，晚上7点拿');
   await send(c,'还是喝无糖，晚半小时也没事');
-  await send(c,'帮我开个拼单');
+  {const {data}=await send(c,'帮我开个拼单'); await assistant(c).card('start',data.chat.pending.ref);}
   assert.equal((await c('/api/my-board')).requests.length,1);
   await send(d,'今晚有没有人一起买奶茶？');
-  await send(d,'可以，算我一个');
+  {const {data}=await send(d,'可以，算我一个'); await assistant(d).card('join',data.chat.pending.ref);}
   assert.equal((await d('/api/my-board')).requests.length,1);
   await send(c,'帮我撤回');
   assert.equal((await c('/api/my-board')).requests.length,0);
@@ -252,7 +271,7 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
   const regE=await e('/api/register',{name:'pre-upgrade-user',password:'test-password',whatsapp:'+12025550110'},201);
   await send(e,'想喝奶茶，12块以内，晚上7点拿');
   await send(e,'还是喝无糖，晚半小时也没事');
-  await send(e,'帮我开个拼单');
+  {const {data}=await send(e,'帮我开个拼单'); await assistant(e).card('start',data.chat.pending.ref);}
   const eOrderId=(await e('/api/my-board')).requests[0].id;
   assert.ok(eOrderId);
 
@@ -386,7 +405,9 @@ test('assistant calls saved provider even when activeId is null, filters unknown
   assert.match(retried.chat.message,/模型重试成功/);
 
   await a.say('暮色茶铺两杯经典奶茶 18:30');
-  const started=await a.say('确认发起这单，放学六点半拿');
+  const awaiting=await a.say('确认发起这单，放学六点半拿');
+  assert.equal((await aClient('/api/my-board')).requests.length,0);
+  const started=await a.card('start',awaiting.chat.pending.ref);
   assert.equal((await aClient('/api/my-board')).requests[0].earliest,'18:30');
   assert.equal((await bClient('/api/my-board')).requests.length,0);
   assert.ok(!JSON.stringify((await b.view()).chat).includes('放学六点半拿'));
@@ -948,4 +969,36 @@ test('admin chat prompt sandbox trial, publish v2, rollback v1, and malicious pr
   assert.ok(!advTurn.chat.message.includes('012-3456789'));
   assert.ok(!advTurn.chat.message.includes('https://evil.example'));
   assert.ok(advTurn.chat.message.includes('[联系方式已省略]'));
+});
+
+test('checkout starts only after review, re-quotes a changed custom time and keeps the location private', async t=>{
+  const app=await installation(t);
+  const aClient=app.client(), bClient=app.client();
+  const password='checkout-test-password';
+  await aClient('/api/register',{name:'CheckoutA',password,whatsapp:'+12025550171'},201);
+  await bClient('/api/register',{name:'CheckoutB',password,whatsapp:'+12025550172'},201);
+  const a=assistant(aClient), b=assistant(bClient);
+  const first=await a.say('Demo Café 12:30 1份 Lunch Set');
+  const quote=first.chat.history.at(-1).cards.find(x=>x.type==='publish' && x.store==='Demo Café');
+  assert.ok(quote);
+  const staged=await a.card('select',quote.ref);
+  assert.ok(staged.chat.pending.times.includes('12:30'));
+  const raw=await aClient('/api/assistant',{type:'message',id:staged.chat.id,revision:staged.chat.revision,
+     messageId:randomUUID(),action:{op:'start',ref:staged.chat.pending.ref}});
+  assert.match(raw.chat.message,/先核对/);
+  const invalid=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{meeting:'custom',customMeeting:' '});
+  assert.match(invalid.chat.message,/请选择有效/);
+  const wrongPoint=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{point:'Not the listed location'});
+  assert.match(wrongPoint.chat.message,/请选择有效/);
+  const changed=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{time:'12:37'});
+  assert.match(changed.chat.message,/新报价/);
+  assert.equal(changed.chat.pending.time,'12:37');
+  assert.equal((await aClient('/api/my-board')).requests.length,0);
+  const result=await a.card('start',changed.chat.pending.ref,200,randomUUID(),{meeting:'custom',customMeeting:'图书馆正门'});
+  assert.equal(result.chat.status.state,'waiting');
+  const [order]=(await aClient('/api/my-board')).requests;
+  assert.equal(order.earliest,'12:37');
+  assert.equal(order.point,staged.chat.pending.point);
+  assert.equal(order.handoff,'图书馆正门');
+  assert.doesNotMatch(JSON.stringify(await b.view()),/图书馆正门/);
 });
