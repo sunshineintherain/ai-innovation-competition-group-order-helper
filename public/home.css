@@ -1,6 +1,6 @@
 .head-inner{flex-wrap:wrap;gap:20px}
 .head-inner nav:empty{display:none}
-#account{margin-left:auto;display:flex;align-items:center;gap:12px}
+#account{display:flex;align-items:center;gap:12px}
 .home-grid,.admin-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:24px;align-items:start}
 .admin-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .home-grid>*,.admin-grid>*,.assistant-layout>*{min-width:0}
