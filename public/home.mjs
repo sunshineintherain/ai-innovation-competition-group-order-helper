@@ -2,6 +2,9 @@ import {meetingFields, wireMeetingFields, normalizeHandoff, timeChoices} from '.
 import {mountAdmin} from './admin.mjs';
 import {mountAssistant,renderContacts} from './assistant-ui.mjs';
 import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
+import {installHomeLanguage} from './home-language.mjs';
+
+installHomeLanguage();
 
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
