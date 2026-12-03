@@ -11,9 +11,12 @@ let draft = '';
 let approvedSource = false;
 let generatedDraft = false;
 
-export function renderImport(container, state, act) {
+export function renderImport(container, state, act, i18n) {
+  const t = i18n.t;
+  const translateText = i18n.translateText;
+  const scopeName = scope => t(scope === 'solo' ? 'scopeSolo' : scope === 'group' ? 'scopeGroup' : 'scopeAny');
   container.innerHTML = `
-    <section class="catalog-import" aria-label="Catalog review">
+    <section class="catalog-import" aria-label="${t('importLabel')}">
       <style>
         .catalog-import{max-width:1050px;margin:auto;color:inherit}
         .catalog-import *{box-sizing:border-box;min-width:0}
@@ -42,30 +45,30 @@ export function renderImport(container, state, act) {
       </style>
       <div class="ci-directory" data-directory></div>
       <details class="ci-directory" data-generator>
-        <summary>Generate a demo merchant</summary>
-        <p>Draft a fictional menu with the current cloud model, then review it before activation.</p>
-        <label>Menu theme<textarea data-theme rows="2" maxlength="240" placeholder="Example: Malay rice bowls with a group discount"></textarea></label>
-        <button type="button" data-generate>Generate draft</button>
+        <summary>${t('generateMerchant')}</summary>
+        <p>${t('generateHelp')}</p>
+        <label>${t('menuTheme')}<textarea data-theme rows="2" maxlength="240" placeholder="${t('menuThemePlaceholder')}"></textarea></label>
+        <button type="button" data-generate>${t('generateDraft')}</button>
         <p data-generate-status role="status"></p>
-        <details data-prompt><summary>View generation prompt</summary>
-          <label>Generation prompt<textarea data-prompt-text rows="8" readonly spellcheck="false"></textarea></label>
+        <details data-prompt><summary>${t('viewPrompt')}</summary>
+          <label>${t('generationPrompt')}<textarea data-prompt-text rows="8" readonly spellcheck="false"></textarea></label>
         </details>
       </details>
       <div class="ci-grid">
         <section class="ci-pane">
-          <h3>Import a merchant</h3>
-          <p>Upload one public or fictional merchant as JSON. Prices and fees use integer sen. Times use Malaysia local time.</p>
-          <label>Merchant JSON file<input data-upload type="file" accept=".json,application/json"></label>
-          <div class="ci-tools"><button type="button" data-sample>Load review example</button></div>
-          <a class="ci-download" href="/fixtures/demo.json" download="demo.json">Download valid sample</a>
-          <a class="ci-download" href="/fixtures/needs-review.json" download="needs-review.json">Download review sample</a>
-          <label>Editable source JSON<textarea data-source rows="13" spellcheck="false" placeholder="Paste or upload merchant JSON"></textarea></label>
-          <button class="ci-primary" type="button" data-preview>Check terms</button>
+          <h3>${t('importMerchant')}</h3>
+          <p>${t('importHelp')}</p>
+          <label>${t('merchantFile')}<input data-upload type="file" accept=".json,application/json"></label>
+          <div class="ci-tools"><button type="button" data-sample>${t('loadReviewExample')}</button></div>
+          <a class="ci-download" href="/fixtures/demo.json" download="demo.json">${t('downloadValid')}</a>
+          <a class="ci-download" href="/fixtures/needs-review.json" download="needs-review.json">${t('downloadReview')}</a>
+          <label>${t('editableJson')}<textarea data-source rows="13" spellcheck="false" placeholder="${t('jsonPlaceholder')}"></textarea></label>
+          <button class="ci-primary" type="button" data-preview>${t('checkTerms')}</button>
         </section>
-        <section class="ci-pane"><h3>Import preview</h3>
+        <section class="ci-pane"><h3>${t('importPreview')}</h3>
           <div data-result aria-live="polite"></div>
-          <label class="ci-public" data-approval hidden><input type="checkbox">I have verified these are approved public merchant terms.</label>
-          <button class="ci-primary" type="button" data-activate disabled>Confirm and activate</button>
+          <label class="ci-public" data-approval hidden><input type="checkbox">${t('publicApproval')}</label>
+          <button class="ci-primary" type="button" data-activate disabled>${t('confirmActivate')}</button>
           <p data-status role="status"></p>
         </section>
       </div>
@@ -92,7 +95,7 @@ export function renderImport(container, state, act) {
     if (clearApproval) approvedSource = false;
     check.checked = approvedSource;
     status.textContent = '';
-    result.replaceChildren(el('p', 'Check the source to preview each term and its location.'));
+    result.replaceChildren(el('p', t('checkSource')));
   }
   function setSource(text, generated = false) {
     draft = text;
@@ -109,30 +112,28 @@ export function renderImport(container, state, act) {
     box.append(row);
   }
   function showMerchant(m) {
-    result.replaceChildren(el('h4', 'Ready for confirmation'));
-    entry(result, m.name + ' · ' + (m.demo ? 'Demo merchant' : 'Public merchant'), '$.name · $.demo');
-    entry(result, 'Counter pickup at ' + m.point, '$.point');
-    entry(result, 'Open ' + m.open + '–' + m.close + ' · order by ' + m.cutoff + ' · preparation ' + m.prep + ' min', '$.open · $.close · $.cutoff · $.prep');
-    entry(result, 'Fee per order ' + rm(m.fee), '$.fee');
-    if (m.minimumSubtotal != null) entry(result, 'Minimum merchandise subtotal ' + rm(m.minimumSubtotal), '$.minimumSubtotal');
-    if (m.pickupSlots) entry(result, 'Pickup times ' + m.pickupSlots.join(', '), '$.pickupSlots');
+    result.replaceChildren(el('h4', t('readyConfirmation')));
+    entry(result, m.name + ' · ' + t(m.demo ? 'demoMerchant' : 'publicMerchant'), '$.name · $.demo');
+    entry(result, t('counterPickup',{point:m.point}), '$.point');
+    entry(result, t('merchantHours',{open:m.open,close:m.close,cutoff:m.cutoff,prep:m.prep}), '$.open · $.close · $.cutoff · $.prep');
+    entry(result, t('feePerOrder') + ' ' + rm(m.fee), '$.fee');
+    if (m.minimumSubtotal != null) entry(result, t('minimumSubtotal',{amount:rm(m.minimumSubtotal)}), '$.minimumSubtotal');
+    if (m.pickupSlots) entry(result, t('pickupTimes',{times:m.pickupSlots.join(', ')}), '$.pickupSlots');
     m.items.forEach((item,i) => {
       const base = '$.items[' + i + ']';
       entry(result, item.name + ' · ' + rm(item.price), base + '.name · ' + base + '.price');
-      if (item.stock != null) entry(result, 'Service-day stock ' + item.stock, base + '.stock');
-      if (item.category) entry(result, 'Category ' + item.category, base + '.category');
-      if (item.countsTowardMinimum === false) entry(result, 'Excluded from the minimum subtotal', base + '.countsTowardMinimum');
+      if (item.stock != null) entry(result, t('serviceStock',{count:item.stock}), base + '.stock');
+      if (item.category) entry(result, t('itemCategory',{category:item.category}), base + '.category');
+      if (item.countsTowardMinimum === false) entry(result, t('excludedMinimum'), base + '.countsTowardMinimum');
     });
     m.offers.forEach((o,i) => {
       const base = '$.offers[' + i + ']';
-      entry(result, (m.demo ? 'Simulated offer · ' : 'Offer · ') + o.name + ' · ' + o.scope + ' orders', base + '.name · ' + base + '.scope');
-      entry(result, 'Spend ' + rm(o.threshold) + ' in eligible items to ' + (o.type==='fee-waiver' ?
-        'waive the order fee.' : 'get ' + rm(o.discount) + ' off, capped at ' + rm(o.cap) + '.'),
-        base + '.thresholdBasis · .threshold · ' + (o.type==='fee-waiver'?'.type':'.discount · .cap'));
-      entry(result, 'Eligible items: ' + o.eligible.map(id => m.items.find(item => item.id === id).name).join(', '), base + '.eligible');
-      entry(result, o.start.replace('T',' ') + ' to ' + o.end.replace('T',' ') + ' MYT · ' + (o.stack ? 'Stackable with compatible offers' : 'Exclusive offer'), base + '.start · .end · .stack');
+      entry(result, t(m.demo ? 'simulatedOfferPrefix' : 'offerPrefix') + o.name + ' · ' + t('orderScope',{scope:scopeName(o.scope)}), base + '.name · ' + base + '.scope');
+      entry(result, o.type==='fee-waiver' ? t('spendFeeWaiver',{threshold:rm(o.threshold)}) : t('spendOffer',{threshold:rm(o.threshold),discount:rm(o.discount),cap:rm(o.cap)}), base + '.thresholdBasis · .threshold · ' + (o.type==='fee-waiver'?'.type':'.discount · .cap'));
+      entry(result, t('eligibleItems',{items:o.eligible.map(id => m.items.find(item => item.id === id).name).join(', ')}), base + '.eligible');
+      entry(result, t('offerValidity',{start:o.start.replace('T',' '),end:o.end.replace('T',' '),stack:t(o.stack ? 'stackable' : 'exclusive')}), base + '.start · .end · .stack');
     });
-    if (!m.offers.length) entry(result, 'No offers', '$.offers');
+    if (!m.offers.length) entry(result, t('noOffers'), '$.offers');
     approval.style.display = m.demo ? 'none' : 'flex';
     activate.disabled = !m.demo && !check.checked;
   }
@@ -142,29 +143,29 @@ export function renderImport(container, state, act) {
     try {
       let raw;
       try { raw = JSON.parse(source.value); }
-      catch { throw new Error('Needs review. Correct the JSON syntax and check the terms again.'); }
+      catch { throw new Error(t('jsonNeedsReview')); }
       const response = await sessionFetch('/api/preview', {raw});
-      if (!response.ok) throw new Error('The preview service could not check the file. Please retry.');
+      if (!response.ok) throw new Error(t('previewFailed'));
       const data = await response.json();
       if (token !== revision) return;
       if (data.issues.length || !data.merchant) {
-        const title = el('h4','Needs review');
+        const title = el('h4',t('needsReview'));
         title.className = 'ci-review';
-        result.replaceChildren(title, el('p','Correct these terms in the source, then check again.'));
+        result.replaceChildren(title, el('p',t('correctTerms')));
         const fixes = [];
         for (const x of data.issues) {
-          entry(result, x.message, x.path);
+          entry(result, translateText(x.message), x.path);
           const match = /^\$\.offers\[(\d+)\]\.(thresholdBasis|start|end)$/.exec(x.path);
           if (!match) continue;
           const i = Number(match[1]);
           const key = match[2];
-          const label = el('label', key === 'thresholdBasis' ? 'Verified threshold basis' : 'Verified validity ' + key + ' (MYT)');
+          const label = el('label', key === 'thresholdBasis' ? t('verifiedBasis') : t('verifiedValidity',{field:t(key === 'start' ? 'validityStart' : 'validityEnd')}));
           const control = el(key === 'thresholdBasis' ? 'select' : 'input');
           control.className = 'ci-fix';
           if (key === 'thresholdBasis') {
-            const empty = el('option', 'Choose the verified basis');
+            const empty = el('option', t('chooseBasis'));
             empty.value = '';
-            const option = el('option', 'Eligible item subtotal before fees');
+            const option = el('option', t('eligibleSubtotal'));
             option.value = 'eligible-subtotal';
             control.append(empty, option);
           } else control.type = 'datetime-local';
@@ -173,7 +174,7 @@ export function renderImport(container, state, act) {
           fixes.push({i, key, control});
         }
         if (fixes.length) {
-          const apply = el('button', 'Apply corrections and recheck');
+          const apply = el('button', t('applyCorrections'));
           apply.type = 'button';
           apply.onclick = () => {
             for (const {i,key,control} of fixes) if (control.value) raw.offers[i][key] = control.value;
@@ -184,7 +185,7 @@ export function renderImport(container, state, act) {
         }
         if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
           const details = el('details');
-          details.append(el('summary', 'Inspect supplied terms'));
+          details.append(el('summary', t('inspectTerms')));
           for (const [field, value] of Object.entries(raw)) {
             if (field === 'items' || field === 'offers') {
               if (Array.isArray(value)) value.forEach((item,i) => {
@@ -198,20 +199,20 @@ export function renderImport(container, state, act) {
         accepted = data.merchant;
         showMerchant(accepted);
       }
-    } catch (err) { if (revision === token) status.textContent = err.message; }
+    } catch (err) { if (revision === token) status.textContent = translateText(err.message); }
   }
   const directory = get('[data-directory]');
   const directories = state.mode ? [state.mode === 'demo'] : [true, false];
   for (const demo of directories) {
-    directory.append(el('h4', demo ? 'Demo directory' : 'Public directory'));
+    directory.append(el('h4', t(demo ? 'demoDirectory' : 'publicDirectory')));
     const members = (state.merchants || []).filter(m => m.demo === demo);
-    if (!members.length) directory.append(el('p', demo ? 'No demo merchants.' : 'No public merchants have been activated.'));
+    if (!members.length) directory.append(el('p', t(demo ? 'noDemoMerchants' : 'noPublicMerchants')));
     for (const m of members) {
       const row = el('div');
       row.className = 'ci-dirrow';
-      const edit = el('button', 'Review terms');
+      const edit = el('button', t('reviewTerms'));
       edit.type = 'button';
-      edit.setAttribute('aria-label', 'Review terms for ' + m.name);
+      edit.setAttribute('aria-label', t('reviewTermsFor',{name:m.name}));
       edit.onclick = () => { setSource(pretty(m)); preview(); };
       row.append(el('span', m.name + ' · ' + m.point), edit);
       directory.append(row);
@@ -226,26 +227,26 @@ export function renderImport(container, state, act) {
       if (!response.ok) throw Error();
       const data = await response.json();
       field.value = data.prompt;
-      if (!data.active && !generate.disabled) generationStatus.textContent = 'Select a cloud model in the admin panel before generating.';
-    } catch { generationStatus.textContent = 'The generation prompt could not be loaded. Open it again to retry.'; }
+      if (!data.active && !generate.disabled) generationStatus.textContent = t('selectCloudModel');
+    } catch { generationStatus.textContent = t('promptLoadFailed'); }
   };
   generate.onclick = async () => {
     const token = revision;
     generate.disabled = true;
-    generationStatus.textContent = 'Generating a draft…';
+    generationStatus.textContent = t('generatingDraft');
     try {
       const response = await sessionFetch('/api/admin/demo-generate', {theme:get('[data-theme]').value});
       const data = await response.json();
-      if (!response.ok) throw Error(data.error || 'Generation failed. Please retry.');
+      if (!response.ok) throw Error(data.error || t('generationFailed'));
       if (!generate.isConnected) return;
       if (token !== revision) {
-        generationStatus.textContent = 'The source was edited while the model was responding. Generate again to keep working.';
+        generationStatus.textContent = t('sourceChanged');
         return;
       }
       setSource(pretty(data.merchant),true);
       await preview();
       if (accepted && generate.isConnected) {
-        generationStatus.textContent = 'Draft ready. Review the preview and select Confirm and activate to publish.';
+        generationStatus.textContent = t('draftReady');
         result.scrollIntoView({block:'nearest'});
       }
     } catch (err) { generationStatus.textContent = err.message; }
@@ -259,14 +260,14 @@ export function renderImport(container, state, act) {
       if (!res.ok) throw new Error();
       setSource(await res.text());
       await preview();
-    } catch { status.textContent = 'The example could not be loaded. Retry or upload a JSON file.'; }
+    } catch { status.textContent = t('exampleFailed'); }
   };
   get('[data-upload]').onchange = async event => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 128 * 1024) { setSource(''); status.textContent = 'Select a JSON file of 128 KB or less.'; return; }
+    if (file.size > 128 * 1024) { setSource(''); status.textContent = t('fileTooLarge'); return; }
     try { setSource(await file.text()); await preview(); }
-    catch { status.textContent = 'The file could not be read.'; }
+    catch { status.textContent = t('fileReadFailed'); }
   };
   activate.onclick = async () => {
     if (!accepted || activate.disabled) return;
@@ -275,8 +276,8 @@ export function renderImport(container, state, act) {
     try {
       await act(generatedDraft?'catalog-create':'catalog', {raw});
       const activeStatus = status.isConnected ? status : document.querySelector('.catalog-import [data-status]');
-      if (activeStatus) activeStatus.textContent = 'Catalog activated. Matching has been recalculated.';
-    } catch (err) { status.textContent = err.message || 'Activation failed. Check the terms and retry.'; activate.disabled = false; }
+      if (activeStatus) activeStatus.textContent = t('catalogActivated');
+    } catch (err) { status.textContent = translateText(err.message) || t('activationFailed'); activate.disabled = false; }
   };
   invalidate(false);
 }

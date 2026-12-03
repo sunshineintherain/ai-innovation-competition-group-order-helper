@@ -24,7 +24,7 @@ const view = () => ['board','catalog','controls','request'].includes(location.ha
 async function api(path, body) {
   const res = await sessionFetch(path, body);
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error || data.message || 'The request could not be completed.'), {status:res.status});
+  if (!res.ok) throw Object.assign(new Error(data.error || data.message || t('requestFailed')), {status:res.status});
   return data;
 }
 function notify(message, error = false) {
@@ -86,13 +86,13 @@ function newDraft(r) {
 function requestForm() {
   if (!draft) newDraft();
   const m = lookupMerchant(draft.merchant);
-  if (!state.merchants.length) return `<div class="page-head"><h1>New request</h1><p>Activate a merchant in the catalog before publishing a request.</p><a class="btn solid" href="#catalog">Open merchant catalog</a></div>`;
-  return `<div class="page-head"><a class="back" href="#board">← Board</a><h1>${editing ? 'Edit request' : 'New request'}</h1><p>Choose your lunch and the time you can collect it.</p></div><div class="form-layout"><section class="panel"><h2>Lunch request</h2><label for="intent">Describe your lunch in English</label><small id="intent-hint">Use a fictional alias and public pickup details only.</small><textarea aria-describedby="intent-hint" maxlength="700" id="intent" placeholder="I want the RM12 lunch set from Demo Café. I can pick it up between 12:20 and 12:50 today.">${escape(parseText)}</textarea><div class="parse-tools"><button class="btn" data-cmd="parse">Read my request</button><small>${escape(parseMode || state.language)}</small></div>${questions.length ? `<div class="question" role="status">${questions.map(q => `<p>${escape(q)}</p>`).join('')}</div>` : ''}
-    <form id="request-form"><h3>Review the details</h3><div class="fields"><label>Student alias<select name="alias">${options(aliases.map(x=>[x,x]),draft.alias)}</select></label><label>Merchant<select name="merchant" required><option value="">Choose a merchant</option>${options(state.merchants.map(v=>[v.id,v.name]),draft.merchant)}</select></label><label class="wide">Menu item<select name="item" required><option value="">Choose an item</option>${options((m?.items || []).map(i=>[i.id,i.name+' · '+money(i.price)]),draft.item)}</select></label><label>Quantity<input name="qty" type="number" min="1" max="20" required value="${escape(draft.qty)}"></label><label>Minimum saving (RM)<input name="minimum" type="number" min="0" max="10000" step=".01" required value="${(draft.minSaving/100).toFixed(2)}"></label><label>Pickup point<select name="point" required><option value="">Choose a point</option>${options(m ? [[m.point,m.point]] : [],draft.point)}</select></label><label>Pickup date<input name="date" type="date" required value="${escape(draft.date)}"></label><label>Earliest pickup (MYT)<input type="time" name="earliest" required value="${escape(draft.earliest)}"></label><label>Latest pickup (MYT)<input type="time" name="latest" required value="${escape(draft.latest)}"></label></div><div class="form-actions"><button class="btn solid" type="submit">${editing ? 'Save changes' : 'Publish request'}</button>${editing ? '<button type="button" class="edit-link" data-cmd="withdraw">Withdraw request</button>' : '<a class="edit-link" href="#board">Cancel</a>'}</div></form></section>
-    <aside class="panel info">${m ? `<div class="eyebrow">Merchant timings</div><h2>${escape(m.name)}</h2><p>${m.demo ? 'Demo merchant · ' : ''}${escape(m.point)}</p><dl><dt>Opening hours</dt><dd>${escape(m.open)}–${escape(m.close)}</dd><dt>Order cutoff</dt><dd>${escape(m.cutoff)} MYT</dd><dt>Preparation time</dt><dd>${escape(m.prep)} min</dd><dt>Fee per order</dt><dd>${money(m.fee)}</dd></dl><p>Pickup windows describe when students can arrive. The assistant checks whether the merchant can prepare the order in time.</p>` : '<h2>Merchant timings</h2><p>Select a merchant to see opening hours, the order cutoff and preparation time.</p>'}</aside></div>`;
+  if (!state.merchants.length) return `<div class="page-head"><h1>${t('requestTitle')}</h1><p>${t('activateFirst')}</p><a class="btn solid" href="#catalog">${t('openCatalog')}</a></div>`;
+  return `<div class="page-head"><a class="back" href="#board">${t('backBoard')}</a><h1>${t(editing ? 'editRequest' : 'requestTitle')}</h1><p>${t('requestIntro')}</p></div><div class="form-layout"><section class="panel"><h2>${t('lunchRequest')}</h2><label for="intent">${t('describeLunch')}</label><small id="intent-hint">${t('intentHint')}</small><textarea aria-describedby="intent-hint" maxlength="700" id="intent" placeholder="${t('intentPlaceholder')}">${escape(parseText)}</textarea><div class="parse-tools"><button class="btn" data-cmd="parse">${t('readRequest')}</button><small>${escape(boardText(parseMode || state.language))}</small></div>${questions.length ? `<div class="question" role="status">${questions.map(q => `<p>${escape(boardText(q))}</p>`).join('')}</div>` : ''}
+    <form id="request-form"><h3>${t('reviewDetails')}</h3><div class="fields"><label>${t('studentAlias')}<select name="alias">${options(aliases.map(x=>[x,x]),draft.alias)}</select></label><label>${t('merchant')}<select name="merchant" required><option value="">${t('chooseMerchant')}</option>${options(state.merchants.map(v=>[v.id,v.name]),draft.merchant)}</select></label><label class="wide">${t('menuItem')}<select name="item" required><option value="">${t('chooseItem')}</option>${options((m?.items || []).map(i=>[i.id,i.name+' · '+money(i.price)]),draft.item)}</select></label><label>${t('quantity')}<input name="qty" type="number" min="1" max="20" required value="${escape(draft.qty)}"></label><label>${t('minimumSaving')}<input name="minimum" type="number" min="0" max="10000" step=".01" required value="${(draft.minSaving/100).toFixed(2)}"></label><label>${t('pickupPoint')}<select name="point" required><option value="">${t('choosePoint')}</option>${options(m ? [[m.point,m.point]] : [],draft.point)}</select></label><label>${t('pickupDate')}<input name="date" type="date" required value="${escape(draft.date)}"></label><label>${t('earliestPickup')}<input type="time" name="earliest" required value="${escape(draft.earliest)}"></label><label>${t('latestPickup')}<input type="time" name="latest" required value="${escape(draft.latest)}"></label></div><div class="form-actions"><button class="btn solid" type="submit">${t(editing ? 'saveChanges' : 'publishRequest')}</button>${editing ? `<button type="button" class="edit-link" data-cmd="withdraw">${t('withdrawRequest')}</button>` : `<a class="edit-link" href="#board">${t('cancel')}</a>`}</div></form></section>
+    <aside class="panel info">${m ? `<div class="eyebrow">${t('merchantTimings')}</div><h2>${escape(m.name)}</h2><p>${m.demo ? t('demoMerchant') : ''}${escape(m.point)}</p><dl><dt>${t('openingHours')}</dt><dd>${escape(m.open)}–${escape(m.close)}</dd><dt>${t('orderCutoff')}</dt><dd>${escape(m.cutoff)} MYT</dd><dt>${t('preparationTime')}</dt><dd>${escape(m.prep)} ${t('minutes')}</dd><dt>${t('feePerOrder')}</dt><dd>${money(m.fee)}</dd></dl><p>${t('pickupWindowHelp')}</p>` : `<h2>${t('merchantTimings')}</h2><p>${t('selectMerchantHelp')}</p>`}</aside></div>`;
 }
 function controls() {
-  return `<div class="page-head"><h1>Demo controls</h1><p>Replay the lunch scenario or change the time used to check offers and deadlines.</p></div><div class="panel control"><h2>Lunch scenario</h2><p>Reset the simulated board to 1 December 2026 at 12:10 MYT. Aster and Birch have overlapping pickup windows at Demo Café.</p><div class="button-row"><button class="btn solid" data-cmd="reset">Reset demo</button><a class="btn" href="/slides.html">Presentation slides</a></div><hr><h2>Board clock</h2><p>${escape(dateTime(state.now))} · ${escape(state.mode)} mode</p>${state.mode === 'demo' ? `<form id="clock-form"><label>Simulated Malaysia time<input type="datetime-local" required name="now" value="${escape(state.now.slice(0,16))}"></label><button class="btn" type="submit">Update time</button></form>` : ''}<hr><h2>Public merchant board</h2><p>Open the separate board for approved public merchants. It uses the current Malaysia time and restores its own requests.</p><button class="btn" data-cmd="live">Open public board</button></div>`;
+  return `<div class="page-head"><h1>${t('controls')}</h1><p>${t('controlsIntro')}</p></div><div class="panel control"><h2>${t('lunchScenario')}</h2><p>${t('scenarioHelp')}</p><div class="button-row"><button class="btn solid" data-cmd="reset">${t('resetDemo')}</button><a class="btn" href="/slides.html">${t('presentationSlides')}</a></div><hr><h2>${t('boardClock')}</h2><p>${escape(dateTime(state.now))} · ${t('modeLabel',{mode:t(state.mode === 'demo' ? 'demoMode' : 'liveMode')})}</p>${state.mode === 'demo' ? `<form id="clock-form"><label>${t('simulatedMalaysiaTime')}<input type="datetime-local" required name="now" value="${escape(state.now.slice(0,16))}"></label><button class="btn" type="submit">${t('updateTime')}</button></form>` : ''}<hr><h2>${t('publicBoard')}</h2><p>${t('publicBoardHelp')}</p><button class="btn" data-cmd="live">${t('openPublicBoard')}</button></div>`;
 }
 function render() {
   if (!state) return;
@@ -101,8 +101,8 @@ function render() {
   page = next;
   document.querySelectorAll('[data-tab]').forEach(a => a.dataset.tab === page ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
   document.querySelector('#board-status').textContent = t(state.mode === 'demo' ? 'demoWorkspace' : 'liveWorkspace');
-  main.innerHTML = page === 'board' ? board() : page === 'request' ? requestForm() : page === 'controls' ? controls() : '<div class="page-head"><h1>Merchant catalog</h1><p>Review the menu, fees and offer terms used to calculate a match.</p></div><div id="catalog-panel" class="panel catalog"></div>';
-  if (page === 'catalog') renderImport(main.querySelector('#catalog-panel'),state,act);
+  main.innerHTML = page === 'board' ? board() : page === 'request' ? requestForm() : page === 'controls' ? controls() : `<div class="page-head"><h1>${t('catalog')}</h1><p>${t('catalogIntro')}</p></div><div id="catalog-panel" class="panel catalog"></div>`;
+  if (page === 'catalog') renderImport(main.querySelector('#catalog-panel'),state,act,{t,translateText:boardText});
   applyLanguage(main, language);
 }
 
@@ -129,7 +129,7 @@ main.addEventListener('change', e => {
 async function run(fn) {
   if (busy) return;
   busy = true;
-  try { await fn(); } catch(e) { notify(e.message, true); } finally { busy = false; }
+  try { await fn(); } catch(e) { notify(boardText(e.message), true); } finally { busy = false; }
 }
 main.addEventListener('click', e => {
   const btn = e.target.closest('[data-cmd]');
@@ -139,18 +139,18 @@ main.addEventListener('click', e => {
     if (cmd === 'new' || cmd === 'edit') { newDraft(cmd==='edit' ? lookupRequest(btn.dataset.id) : null); go('request'); }
     if (cmd === 'parse') {
       capture();
-      if (!parseText.trim()) { main.querySelector('#intent').focus(); notify('Describe your lunch first, or fill in the details below.'); return; }
+      if (!parseText.trim()) { main.querySelector('#intent').focus(); notify(t('describeFirst')); return; }
       const result = await api('/api/parse', {text:parseText,merchant:draft.merchant});
       const fields = result.fields || {};
       for (const key of ['merchant','item','point','date','earliest','latest']) draft[key] = fields[key] ?? '';
       draft.qty = fields.qty ?? 1;
       draft.minSaving = fields.minSaving ?? 0;
       questions = result.questions || []; parseMode = result.mode;
-      render(); notify(questions.length ? 'Review the missing details.' : 'Request understood. Review the details before publishing.');
+      render(); notify(t(questions.length ? 'reviewMissing' : 'requestUnderstood'));
     }
-    if (cmd === 'confirm') { await act('confirm',{id:btn.dataset.id,key:btn.dataset.key}); notify('Member confirmation recorded.'); }
-    if (cmd === 'withdraw') { await act('withdraw',{id:draft.id}); go('board'); notify('Request withdrawn. The board has been checked again.'); }
-    if (cmd === 'reset') { await act('reset'); go('board'); notify('Lunch demo restored.'); }
+    if (cmd === 'confirm') { await act('confirm',{id:btn.dataset.id,key:btn.dataset.key}); notify(t('confirmationRecorded')); }
+    if (cmd === 'withdraw') { await act('withdraw',{id:draft.id}); go('board'); notify(t('requestWithdrawn')); }
+    if (cmd === 'reset') { await act('reset'); go('board'); notify(t('demoRestored')); }
     if (cmd === 'live') { await act('live'); go('board'); }
   });
 });
@@ -160,8 +160,8 @@ main.addEventListener('submit', e => {
   run(async () => {
     if (e.target.id === 'clock-form') {await act('clock',{now:new FormData(e.target).get('now')}); go('board'); return;}
     capture();
-    if(draft.earliest > draft.latest) throw new Error('Latest pickup must be at or after earliest pickup.');
-    await act('save',{request:{...draft}}); go('board'); notify('Request saved. Matches are up to date.');
+    if(draft.earliest > draft.latest) throw new Error(t('invalidPickupOrder'));
+    await act('save',{request:{...draft}}); go('board'); notify(t('requestSaved'));
   });
 });
 window.addEventListener('hashchange', () => {render(); window.scrollTo(0,0);});
@@ -180,7 +180,7 @@ async function refresh() {
       location.replace('/#admin');
       return;
     }
-    if (!state) main.innerHTML = '<div class="empty"><h2>The board could not open</h2><p>Check the local server and reload this page.</p></div>';
+    if (!state) main.innerHTML = `<div class="empty"><h2>${t('boardOpenFailed')}</h2><p>${t('checkServer')}</p></div>`;
     notify(e.message,true);
   }
 }

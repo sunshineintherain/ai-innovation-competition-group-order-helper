@@ -36,3 +36,11 @@ test('known board activity and reasons are localized without changing source sta
   assert.equal(translateBoardText('en', reason), reason);
   assert.equal(translateBoardText('zh', 'A merchant-provided message.'), 'A merchant-provided message.');
 });
+
+test('secondary pages and validation messages use the selected interface language', () => {
+  assert.equal(translate('zh', 'reviewDetails'), '核对详情');
+  assert.equal(translate('zh', 'importMerchant'), '导入商家');
+  assert.equal(translate('zh', 'controlsIntro'), '重新播放午餐场景，或修改用于检查优惠和截止时间的时间。');
+  assert.equal(translateBoardText('zh', 'Which pickup date?'), '哪一天取餐？');
+  assert.equal(translateBoardText('zh', 'Validity must end after the start time.'), '有效期结束时间必须晚于开始时间。');
+});
