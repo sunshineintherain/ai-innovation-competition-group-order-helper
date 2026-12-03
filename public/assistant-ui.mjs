@@ -295,7 +295,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
               : '';
             return `<div class="bubble notice-bubble" data-kind="${esc(entry.kind ?? '')}">${esc(entry.text)}${openBtn}</div>`;
           }
-          const cards = (entry.cards ?? []).map(card => renderCard(card, index === lastAssistantIndex && !chat?.matched, pendingRef)).join('');
+          const cards = (entry.cards ?? []).map(card => renderCard(card, index === lastAssistantIndex, pendingRef)).join('');
           return `<div class="bubble assistant-bubble"><p>${esc(entry.text)}</p>${cards ? `<div class="quote-list">${cards}</div>` : ''}</div>`;
         }).join('')
       : `<div class="bubble assistant-bubble"><p>${esc(WELCOME_TEXT)}</p></div>`;
