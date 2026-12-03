@@ -1673,6 +1673,8 @@ export async function runNaturalTurn({
     const messages = [
       {role: 'system', content: stepPrompt.systemPrompt},
       {role: 'system', content: '业务上下文（服务器事实）：' + redactText(JSON.stringify(ctxObj))},
+      ...(requireCheckout ? [{role:'system',content:
+        '明确同意后先请求办理工具核对。若返回 checkout_required，必须引导用户选择取餐时间和交接位置，不得说已经发起、加入或成单，也不得代填。'}] : []),
       ...historyMessages(draft),
       {role: 'user', content: redactText(text)},
     ];
