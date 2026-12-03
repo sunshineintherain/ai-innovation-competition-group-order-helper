@@ -75,7 +75,9 @@ function startMockModel() {
     }
     if (/建个拼单|帮我开团/.test(userMsg)) {
       const wantDorm=/宿舍/.test(userMsg);
-      const target=ctx.shown_options.findLast(o=>o.kind==='发起新拼单' && (wantDorm?o.store.includes('宿舍'):o.store.includes('图书馆'))) ?? ctx.shown_options.findLast(o=>o.kind==='发起新拼单');
+      const matching=ctx.shown_options.filter(o=>o.kind==='发起新拼单' && (wantDorm?o.store.includes('宿舍'):o.store.includes('图书馆')));
+      const target=matching.findLast(o=>o.pickup_time===ctx.conditions.pickup_time) ?? matching.at(-1) ??
+        ctx.shown_options.findLast(o=>o.kind==='发起新拼单');
       return respond({name:'start_group',arguments:JSON.stringify({ref:target?.ref,user_words:wantDorm?'建个拼单':'帮我开团'})});
     }
     if (/无糖/.test(userMsg)) return respond({name:'search_options',arguments:JSON.stringify({sugar:'none',time:'19:30'})});

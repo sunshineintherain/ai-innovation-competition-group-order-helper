@@ -269,6 +269,7 @@ async function run() {
           data.request.serviceDate='2026-11-30';
           await route.fulfill({response:await route.fetch({postData:data})});
         },{times:1});
+        await page.locator('#review [name=meeting]').selectOption('merchant');
         await button(page,'确认发布').click();
         await page.getByText(/取餐日期需要重新核对/).waitFor();
         assert.equal(await page.getByLabel('最早取餐').inputValue(),'');
@@ -276,6 +277,8 @@ async function run() {
         await page.getByLabel('最早取餐').fill(start);
         await page.getByLabel('最晚取餐').fill(end);
       }
+      await page.locator('#review [name=meeting]').selectOption(page===a?'merchant':'custom');
+      if (page===b) await page.getByLabel('自定义交接位置').fill('图书馆正门');
       await button(page,'确认发布').click();
       await page.locator('.own-card').waitFor();
       if (page === a) await page.getByText('等待匹配',{exact:true}).waitFor();
@@ -309,6 +312,7 @@ async function run() {
     await button(b,'编辑请求').click();
     await b.getByLabel('最早取餐').fill('13:00');
     await b.getByLabel('最晚取餐').fill('13:25');
+    assert.equal(await b.getByLabel('自定义交接位置').inputValue(),'图书馆正门');
     await button(b,'保存修改').click();
     await a.getByText('等待匹配',{exact:true}).waitFor();
     await b.getByText('等待匹配',{exact:true}).waitFor();
@@ -328,6 +332,7 @@ async function run() {
       await page.getByLabel('拼单需求',{exact:true}).fill(text);
       await page.locator('#intent-form button[type=submit]').click();
       await page.locator('#review').getByText(/云端模型/).waitFor();
+      await page.locator('#review [name=meeting]').selectOption('merchant');
       await button(page,'确认发布').click();
       if (page===a) await page.getByText(/单点商品小计 .*可等待合单/).waitFor();
     }
