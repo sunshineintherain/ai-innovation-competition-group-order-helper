@@ -24,7 +24,8 @@ async function run(){
         assert.equal(await page.locator('html').getAttribute('lang'),'en');
         const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth);
         assert.equal(overflow,false,'Viewport overflow on '+name);
-        assert.doesNotMatch(await page.locator('body').innerText(),/[\u3400-\u9fff]/);
+        const englishText=await page.evaluate(()=>{const body=document.body.cloneNode(true);body.querySelector('#language-toggle')?.remove();return body.innerText;});
+        assert.doesNotMatch(englishText,/[\u3400-\u9fff]/);
       }
       await openDemo(page,url,admin);
       await link('Demo controls');await click('Reset demo');
@@ -32,6 +33,13 @@ async function run(){
       await card.waitFor();
       for(const v of ['RM9.82','RM8.18','RM18.00','12:35–12:50','12:25']) assert.ok((await card.innerText()).includes(v));
       await screen('Board');
+      await page.locator('#language-toggle').click();
+      assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN');
+      await page.getByRole('heading',{name:'拼单匹配',exact:true}).waitFor();
+      await page.reload();
+      await page.getByRole('heading',{name:'拼单匹配',exact:true}).waitFor();
+      await page.locator('#language-toggle').click();
+      await card.waitFor();
       if(process.env.CAMPUS_SCREENSHOTS){
         fs.mkdirSync(process.env.CAMPUS_SCREENSHOTS,{recursive:true});
         await page.screenshot({path:path.join(process.env.CAMPUS_SCREENSHOTS,'board-'+width+'.png')});
@@ -55,7 +63,7 @@ async function run(){
       await page.getByText('Your pickup windows do not overlap.',{exact:true}).first().waitFor();
       await link('Merchant catalog');await page.getByRole('heading',{name:'Merchant catalog',exact:true}).waitFor();await screen('Catalog');
       assert.deepEqual(issues,[]);await page.close();
-      console.log(width+' px: reset, price split, joint confirmation, reload, time conflict, English draft, new pairing, summary, withdrawal, catalog and layout passed.');
+      console.log(width+' px: language persistence, reset, price split, joint confirmation, reload, time conflict, English draft, new pairing, summary, withdrawal, catalog and layout passed.');
     }
   } finally {
     if(browser) await browser.close();

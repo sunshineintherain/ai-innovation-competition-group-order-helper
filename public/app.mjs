@@ -1,13 +1,18 @@
 import { renderImport } from './import.mjs';
 import {sessionFetch, setSessionToken} from './session.mjs';
+import { applyLanguage, getLanguage, saveLanguage, translate, translateBoardText } from './language.mjs';
 
 const main = document.querySelector('#main');
 const notice = document.querySelector('#notice');
+const languageToggle = document.querySelector('#language-toggle');
 const aliases = 'Aster Birch Clover Dune Echo Fern Grove Hazel Iris Jade Kite Lark'.split(' ');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = value => value == null ? 'N/A' : 'RM' + (value / 100).toFixed(2);
 const itemName = (merchant, id) => merchant?.items.find(i => i.id === id)?.name || id;
-const fmtDate = date => new Intl.DateTimeFormat('en-GB', { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' }).format(new Date(date.slice(0,10) + 'T00:00:00Z'));
+let language = getLanguage();
+const t = (key, values) => translate(language, key, values);
+const boardText = value => translateBoardText(language, value);
+const fmtDate = date => new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-GB', { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' }).format(new Date(date.slice(0,10) + 'T00:00:00Z'));
 const dateTime = value => fmtDate(value) + ' · ' + value.slice(11,16) + ' MYT';
 const options = (values, selected) => values.map(([value,label]) => `<option value="${escape(value)}" ${value === selected ? 'selected' : ''}>${escape(label)}</option>`).join('');
 const lookupMerchant = id => state.merchants.find(m => m.id === id);
@@ -40,36 +45,37 @@ function go(next) {
   else location.hash = next;
 }
 function stamp() {
-  return `<div class="dateline"><span class="dot"></span>${state.mode === 'demo' ? 'Demo session' : 'Live session'} <span class="rule"></span> ${escape(dateTime(state.now))}</div>`;
+  return `<div class="dateline"><span class="dot"></span>${t(state.mode === 'demo' ? 'demoSession' : 'liveSession')} <span class="rule"></span> ${escape(dateTime(state.now))}</div>`;
 }
 function card(group) {
   const first = lookupRequest(group.ids[0]);
   const merchant = lookupMerchant(first.merchant);
   const rules = merchant.offers.filter(rule => group.offerIds ? group.offerIds.includes(rule.id) : group.offer === rule.name);
   const done = group.status === 'complete';
-  return `<article class="match ${done ? 'complete' : ''}" aria-label="${done ? 'Confirmed group summary' : 'Proposed group'}">
-    <div class="match-head"><div><div class="eyebrow">${done ? 'Confirmed group summary' : 'Group recommendation'}</div><h3>${escape(merchant.name)}</h3></div><span class="pill">${done ? '✓ Confirmed' : 'Awaiting confirmation'}</span></div>
-    <div class="meta">${merchant.demo ? 'Demo merchant · ' : ''}${escape(merchant.point)} · ${escape(fmtDate(first.date))}</div>
-    <div class="group-facts"><div><small>Shared pickup window</small><strong>${escape(group.pickup)}–${escape(group.until)}</strong></div><div><small>Confirm by (MYT)</small><strong>${escape(group.deadline)}</strong></div></div>
-    <div class="offer"><span class="offer-mark" aria-hidden="true">%</span><div><small>${merchant.demo ? 'Simulated offer' : 'Applied offer'}</small><b>${escape(group.offer || 'Shared order fees')}</b>${rules.map(rule => `<small>${rule.type==='fee-waiver'?'Order fee waived':money(rule.discount)+' off'} when eligible items reach ${money(rule.threshold)}${rule.type==='fee-waiver'?'':' · cap '+money(rule.cap ?? rule.discount)}</small>`).join('')}</div></div>
-    <div class="table-wrap"><table><caption class="sr">Price comparison in Malaysian ringgit</caption><thead><tr><th>Member</th><th>Best solo</th><th>Group pay</th><th>Saved</th></tr></thead><tbody>${group.rows.map(row => `<tr><th>${escape(lookupRequest(row.id).alias)}${done ? `<small class="line-item">${escape(lookupRequest(row.id).qty)} × ${escape(itemName(merchant,lookupRequest(row.id).item))}</small>` : ''}</th><td>${row.solo==null?'Below minimum':money(row.solo)}</td><td>${money(row.pay)}</td><td class="positive">${money(row.saving)}</td></tr>`).join('')}<tr class="total"><th>Total</th><td>${money(group.saving==null?null:group.total+group.saving)}</td><td>${money(group.total)}</td><td>${money(group.saving)}</td></tr></tbody></table></div>
-    <p class="reason">${escape(group.reason)}</p>
-    <details><summary>How the split works</summary><p>Each member’s solo price includes their best eligible discount and order fee. The group total is shared in proportion to item subtotals. Remaining sen go to the largest fractional shares, with request ID breaking ties.</p></details>
-    <div class="confirm-zone"><div class="eyebrow">${done ? 'Pickup summary' : 'Member confirmations'} · ${group.confirmed.length}/${group.ids.length}</div>${done ? `<p>Meet at <b>${escape(merchant.point)}</b> at <b>${escape(group.pickup)} MYT</b>. Order fee <b>${money(merchant.fee)}</b>. Group total <b>${money(group.total)}</b>. This summary records the agreement only.</p>` : ''}<div class="button-row">${group.ids.map(id => group.confirmed.includes(id) ? `<span class="signed">✓ ${escape(lookupRequest(id).alias)} confirmed</span>` : `<button class="btn small" data-cmd="confirm" data-key="${escape(group.key)}" data-id="${escape(id)}">Confirm for ${escape(lookupRequest(id).alias)}</button>`).join('')}</div></div>
+  return `<article class="match ${done ? 'complete' : ''}" aria-label="${t(done ? 'confirmedSummary' : 'proposedGroup')}">
+    <div class="match-head"><div><div class="eyebrow">${t(done ? 'confirmedSummary' : 'groupRecommendation')}</div><h3>${escape(merchant.name)}</h3></div><span class="pill">${t(done ? 'confirmed' : 'awaitingConfirmation')}</span></div>
+    <div class="meta">${merchant.demo ? t('demoMerchant') : ''}${escape(merchant.point)} · ${escape(fmtDate(first.date))}</div>
+    <div class="group-facts"><div><small>${t('sharedPickupWindow')}</small><strong>${escape(group.pickup)}–${escape(group.until)}</strong></div><div><small>${t('confirmBy')}</small><strong>${escape(group.deadline)}</strong></div></div>
+    <div class="offer"><span class="offer-mark" aria-hidden="true">%</span><div><small>${t(merchant.demo ? 'simulatedOffer' : 'appliedOffer')}</small><b>${escape(group.offer || t('sharedOrderFees'))}</b>${rules.map(rule => `<small>${rule.type==='fee-waiver' ? t('feeWaivedRule',{threshold:money(rule.threshold)}) : t('offerRule',{discount:money(rule.discount),threshold:money(rule.threshold),cap:money(rule.cap ?? rule.discount)})}</small>`).join('')}</div></div>
+    <div class="table-wrap"><table><caption class="sr">${t('priceComparison')}</caption><thead><tr><th>${t('member')}</th><th>${t('bestSolo')}</th><th>${t('groupPay')}</th><th>${t('saved')}</th></tr></thead><tbody>${group.rows.map(row => `<tr><th>${escape(lookupRequest(row.id).alias)}${done ? `<small class="line-item">${escape(lookupRequest(row.id).qty)} × ${escape(itemName(merchant,lookupRequest(row.id).item))}</small>` : ''}</th><td>${row.solo==null?t('belowMinimum'):money(row.solo)}</td><td>${money(row.pay)}</td><td class="positive">${money(row.saving)}</td></tr>`).join('')}<tr class="total"><th>${t('total')}</th><td>${money(group.saving==null?null:group.total+group.saving)}</td><td>${money(group.total)}</td><td>${money(group.saving)}</td></tr></tbody></table></div>
+    <p class="reason">${escape(boardText(group.reason))}</p>
+    <details><summary>${t('splitSummary')}</summary><p>${t('splitExplanation')}</p></details>
+    <div class="confirm-zone"><div class="eyebrow">${t(done ? 'pickupSummary' : 'memberConfirmations')} · ${group.confirmed.length}/${group.ids.length}</div>${done ? `<p>${t('pickupAgreement',{point:escape(merchant.point),pickup:escape(group.pickup),fee:money(merchant.fee),total:money(group.total)})}</p>` : ''}<div class="button-row">${group.ids.map(id => group.confirmed.includes(id) ? `<span class="signed">${t('memberConfirmed',{alias:escape(lookupRequest(id).alias)})}</span>` : `<button class="btn small" data-cmd="confirm" data-key="${escape(group.key)}" data-id="${escape(id)}">${t('confirmFor',{alias:escape(lookupRequest(id).alias)})}</button>`).join('')}</div></div>
   </article>`;
 }
 function requestCard(r) {
   const m = lookupMerchant(r.merchant);
   const reason = state.waiting[r.id];
-  return `<li class="request-card"><div class="request-top"><span class="avatar">${escape(r.alias.slice(0,1))}</span><div><h4>${escape(r.alias)}</h4><small>${reason ? 'Waiting' : 'In a group'}</small></div><button class="edit-link" data-cmd="edit" data-id="${escape(r.id)}" aria-label="Edit ${escape(r.alias)}">Edit</button></div><p>${escape(r.qty)} × ${escape(itemName(m,r.item))}</p><small>${escape(m?.name || r.merchant)} · ${escape(fmtDate(r.date))}</small><div class="window">${escape(r.earliest)}–${escape(r.latest)} MYT</div>${reason ? `<p class="wait-reason">${escape(reason)}</p>` : ''}</li>`;
+  return `<li class="request-card"><div class="request-top"><span class="avatar">${escape(r.alias.slice(0,1))}</span><div><h4>${escape(r.alias)}</h4><small>${t(reason ? 'waiting' : 'inGroup')}</small></div><button class="edit-link" data-cmd="edit" data-id="${escape(r.id)}" aria-label="${t('editAlias',{alias:escape(r.alias)})}">${t('edit')}</button></div><p>${escape(r.qty)} × ${escape(itemName(m,r.item))}</p><small>${escape(m?.name || r.merchant)} · ${escape(fmtDate(r.date))}</small><div class="window">${escape(r.earliest)}–${escape(r.latest)} MYT</div>${reason ? `<p class="wait-reason">${escape(boardText(reason))}</p>` : ''}</li>`;
 }
 function board() {
   const totalSavings = state.groups.some(g=>g.saving==null) ? null : state.groups.reduce((sum,g) => sum + g.saving, 0);
-  return `<section class="hero"><div class="hero-content">${stamp()}<h1>The <em>lunch</em> board<span>.</span></h1><p>Find a shared pickup time and see what each student saves.</p><button class="btn citrus" data-cmd="new">New request <span aria-hidden="true">↗</span></button></div>
-    <div class="ticket-art" aria-label="${escape(state.mode === 'demo' ? 'Simulated' : 'Current')} board totals"><div class="back-ticket" aria-hidden="true"></div><div class="ticket"><div class="ticket-cap">GROUP SAVINGS <span>MYR</span></div><div class="ticket-amount">${money(totalSavings)}</div><div class="ticket-perf"></div><div class="ticket-bottom"><div><small>${state.mode === 'demo' ? 'Simulated results' : 'Current results'}</small><strong>${state.groups.length} matched group${state.groups.length === 1 ? '' : 's'}</strong></div><span class="barcode" aria-hidden="true"></span></div></div></div></section>
-    <div class="board-layout"><section><div class="section-title"><h2>Group matches</h2><span class="count">${state.groups.length}</span></div>${state.groups.length ? state.groups.map(card).join('') : `<div class="empty"><h3>Waiting for a match</h3><p>${state.requests.length ? 'The assistant will check again as requests or merchant rules change. See each request for its current status.' : 'Add a lunch request to start checking pickup times and savings.'}</p></div>`}</section>
-    <aside><div class="section-title"><h2>Requests</h2><span class="count">${state.requests.length}</span></div><ol class="request-list">${state.requests.map(requestCard).join('')}</ol>${state.requests.length ? '' : '<p class="empty">No requests on this board yet.</p>'}<button class="add-row" data-cmd="new">+ Add a request</button>
-    <section class="activity"><div class="eyebrow"><span class="dot"></span> Agent activity</div><ol>${state.activity.slice(0,5).map(x => `<li>${escape(x)}</li>`).join('') || '<li>Waiting for a request.</li>'}</ol>${state.activity.length > 5 ? `<details><summary>Earlier actions (${state.activity.length - 5})</summary><ol>${state.activity.slice(5).map(x => `<li>${escape(x)}</li>`).join('')}</ol></details>` : ''}</section></aside></div>`;
+  const heroTitle = [t('lunchBoardPrefix'), `<em>${t('lunchBoardEmphasis')}</em>`, t('lunchBoardSuffix')].filter(Boolean).join(' ');
+  return `<section class="hero"><div class="hero-content">${stamp()}<h1>${heroTitle}<span>.</span></h1><p>${t('boardIntro')}</p><button class="btn citrus" data-cmd="new">${t('newRequest')} <span aria-hidden="true">↗</span></button></div>
+    <div class="ticket-art" aria-label="${t('boardTotals',{mode:t(state.mode === 'demo' ? 'simulated' : 'current')})}"><div class="back-ticket" aria-hidden="true"></div><div class="ticket"><div class="ticket-cap">${t('groupSavings')} <span>MYR</span></div><div class="ticket-amount">${money(totalSavings)}</div><div class="ticket-perf"></div><div class="ticket-bottom"><div><small>${t(state.mode === 'demo' ? 'simulatedResults' : 'currentResults')}</small><strong>${t('matchedGroups',{count:state.groups.length,suffix:state.groups.length === 1 ? '' : 's'})}</strong></div><span class="barcode" aria-hidden="true"></span></div></div></div></section>
+    <div class="board-layout"><section><div class="section-title"><h2>${t('groupMatches')}</h2><span class="count">${state.groups.length}</span></div>${state.groups.length ? state.groups.map(card).join('') : `<div class="empty"><h3>${t('waitingForMatch')}</h3><p>${t(state.requests.length ? 'waitingWithRequests' : 'waitingWithoutRequests')}</p></div>`}</section>
+    <aside><div class="section-title"><h2>${t('requests')}</h2><span class="count">${state.requests.length}</span></div><ol class="request-list">${state.requests.map(requestCard).join('')}</ol>${state.requests.length ? '' : `<p class="empty">${t('noRequests')}</p>`}<button class="add-row" data-cmd="new">${t('addRequest')}</button>
+    <section class="activity"><div class="eyebrow"><span class="dot"></span> ${t('agentActivity')}</div><ol>${state.activity.slice(0,5).map(x => `<li>${escape(boardText(x))}</li>`).join('') || `<li>${t('waitingForRequest')}</li>`}</ol>${state.activity.length > 5 ? `<details><summary>${t('earlierActions',{count:state.activity.length - 5})}</summary><ol>${state.activity.slice(5).map(x => `<li>${escape(boardText(x))}</li>`).join('')}</ol></details>` : ''}</section></aside></div>`;
 }
 function newDraft(r) {
   editing = Boolean(r);
@@ -94,10 +100,18 @@ function render() {
   if (page === 'request' && next !== 'request') draft = null;
   page = next;
   document.querySelectorAll('[data-tab]').forEach(a => a.dataset.tab === page ? a.setAttribute('aria-current','page') : a.removeAttribute('aria-current'));
-  document.querySelector('#board-status').textContent = state.mode === 'demo' ? 'Demo workspace' : 'Live workspace';
+  document.querySelector('#board-status').textContent = t(state.mode === 'demo' ? 'demoWorkspace' : 'liveWorkspace');
   main.innerHTML = page === 'board' ? board() : page === 'request' ? requestForm() : page === 'controls' ? controls() : '<div class="page-head"><h1>Merchant catalog</h1><p>Review the menu, fees and offer terms used to calculate a match.</p></div><div id="catalog-panel" class="panel catalog"></div>';
   if (page === 'catalog') renderImport(main.querySelector('#catalog-panel'),state,act);
+  applyLanguage(main, language);
 }
+
+applyLanguage(document, language);
+languageToggle.addEventListener('click', () => {
+  language = saveLanguage(language === 'en' ? 'zh' : 'en');
+  applyLanguage(document, language);
+  render();
+});
 function capture() {
   const form = main.querySelector('#request-form');
   if (!form) return;

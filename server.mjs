@@ -73,7 +73,7 @@ function startSession(req, account) {
 }
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json'};
 const staticFiles = new Map([['/','public/home.html'],['/demo','public/index.html']]);
-for (const name of ['app.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs'])
+for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
