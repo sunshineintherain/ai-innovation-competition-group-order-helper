@@ -1,3 +1,5 @@
+import {meetingFields, wireMeetingFields} from './order-checkout.mjs';
+
 export function renderContacts(contacts, esc) {
   return `<section class="question order-contacts" aria-label="拼单成员的 WhatsApp"><h4>拼单成员的 WhatsApp</h4>
     ${contacts.map(({nickname,whatsapp})=>whatsapp ? `<p><b>${esc(nickname)}</b> · <strong>${esc(whatsapp)}</strong>
@@ -63,7 +65,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     </div>
     <button type="button" class="waiting-backdrop" aria-label="关闭等待拼单" tabindex="-1" hidden></button>
     <dialog id="match-dialog" aria-labelledby="match-title"><div id="match-content"></div>
-      <form method="dialog"><button class="btn small" type="submit">关闭</button></form></dialog>`;
+      <form method="dialog"><button class="btn small" type="submit">关闭</button></form></dialog>
+    <dialog id="checkout-dialog" aria-labelledby="checkout-title"></dialog>`;
 
   const get = selector => main.querySelector(selector);
   const menuSearch = get('#menu-search'), menuCatalog = get('#menu-catalog'), scopeTabs = get('.menu-scope-tabs');
@@ -71,6 +74,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
   const error = get('#chat-error'), dialog = get('#match-dialog'), content = get('#match-content');
   const waiting = get('#waiting-panel'), toggle = get('.waiting-toggle'), backdrop = get('.waiting-backdrop');
   const waitingScope = get('#waiting-scope');
+  const checkoutDialog = get('#checkout-dialog');
   const filters = ['shop', 'time', 'category', 'status'].map(name => get('#waiting-' + name));
 
   let busy = false, polling = false, revision = 0, activeMatch;
@@ -232,6 +236,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     }
     const html = `<h2 id="match-title">拼单配对成功</h2><p><strong>${esc(match.shop)}</strong><br>
       ${esc(match.date)} · ${esc(match.pickup)} 取货 · ${esc(match.point)}</p>
+      ${match.handoff && match.handoff !== match.point ? `<p>我的交接偏好：${esc(match.handoff)}</p>` : ''}
       <ul class="match-summary">${match.rows.map(row => `<li>${row.mine ? '我的订单' : '对方的订单'} ·
       ${row.products.map(item => esc(item.name) + ' × ' + item.qty).join('、')} · ${rm(row.pay)}</li>`).join('')}</ul>
       <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${match.runner
@@ -354,7 +359,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
 
     if (dialog.open) {
       renderMatch();
-    } else {
+    } else if (!checkoutDialog.open) {
       const unshown = matchesList.find(match => !shown.has(match.key));
       if (unshown) openMatch(unshown.key);
     }
@@ -452,6 +457,59 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     }
   };
 
+  function openCheckout(op, ref, trigger) {
+    const chat = data.chat;
+    const terms = chat?.pending;
+    if (busy || !terms?.time || !terms.point ||
+        (op === 'confirm' ? terms.kind !== 'confirm' : terms.ref !== ref)) return;
+    const times = terms.times ?? [terms.time];
+    checkoutDialog.innerHTML = `<h2 id="checkout-title">下单前确认</h2>
+      <form class="subform" id="checkout-form">
+        <p><strong>${esc(terms.store)}</strong> · ${esc(terms.product)} × ${esc(terms.quantity)}
+          ${terms.pay != null ? ` · ${op==='start'?'单人上限':'本单应付'} ${rm(terms.pay)}` : ''}</p>
+        <p>商家取餐：<strong>${esc(terms.point)}</strong></p>
+        <label>取餐时间（马来西亚时间）<select name="time" required autofocus>
+          <option value="">请选择时间</option>
+          ${times.map(time=>`<option value="${esc(time)}">${esc(time)}${time===terms.time?'（当前方案）':''}</option>`).join('')}
+          ${op==='start'?'<option value="custom">自定义时间</option>':''}
+        </select></label>
+        ${op==='start' ? '<label data-custom-time hidden>自定义取餐时间<input name="customTime" type="time" disabled></label>' :
+          '<small>已有拼单的共同取餐时间固定；想换时间请查询其他方案。</small>'}
+        ${meetingFields(terms.point,esc)}
+        <div class="form-actions"><button type="button" class="btn" data-close-checkout>返回</button>
+          <button type="submit" class="btn solid" data-checkout-submit>确认提交</button></div>
+      </form>`;
+    const form = checkoutDialog.querySelector('form');
+    wireMeetingFields(form);
+    const chosenTime = () => form.elements.time.value === 'custom' ? form.elements.customTime.value : form.elements.time.value;
+    function updateTime() {
+      if (form.elements.customTime) {
+        const show=form.elements.time.value==='custom';
+        form.querySelector('[data-custom-time]').hidden=!show;
+        form.elements.customTime.disabled=!show;
+        form.elements.customTime.required=show;
+      }
+      const time = chosenTime();
+      form.querySelector('[data-checkout-submit]').textContent =
+        time && time!==terms.time ? '查看新报价' : '确认提交';
+    }
+    form.elements.time.addEventListener('change',updateTime);
+    form.elements.customTime?.addEventListener('input',updateTime);
+    form.querySelector('[data-close-checkout]').onclick=()=>checkoutDialog.close();
+    checkoutDialog.onclose=()=>{ if(trigger.isConnected) trigger.focus(); };
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if (!form.reportValidity() || busy) return;
+      const checkout = {time:chosenTime(),point:terms.point,meeting:form.elements.meeting.value,
+        ...(form.elements.meeting.value==='custom' ? {customMeeting:form.elements.customMeeting.value} : {}),
+        ...(terms.groupKey ? {groupKey:terms.groupKey} : {})};
+      checkoutDialog.close();
+      send({type:'message',id:chat.id,revision:chat.revision,messageId:crypto.randomUUID(),
+        action:{op,...(ref?{ref}:{}),checkout}});
+    };
+    checkoutDialog.showModal();
+  }
+
   function onCardClick(event) {
     if (event.target.closest('[data-open-latest-match]') && data.matches?.length) {
       openMatch(data.matches.at(-1).key);
@@ -459,6 +517,10 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     }
     const opBtn = event.target.closest('[data-card-op]');
     if (!opBtn) return false;
+    if (['start','join','confirm'].includes(opBtn.dataset.cardOp)) {
+      openCheckout(opBtn.dataset.cardOp,opBtn.dataset.ref,opBtn);
+      return true;
+    }
     const chat = data.chat;
     send({
       type: 'message',
@@ -515,7 +577,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
 
   const timer = setInterval(async () => {
     if (!isCurrent()) { clearInterval(timer); return; }
-    if (busy || polling || document.hidden) return;
+    if (busy || polling || checkoutDialog.open || document.hidden) return;
     const started = revision;
     polling = true;
     try {

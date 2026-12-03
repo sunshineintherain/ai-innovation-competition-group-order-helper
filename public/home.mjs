@@ -1,3 +1,4 @@
+import {meetingFields, wireMeetingFields, normalizeHandoff, timeChoices} from './order-checkout.mjs';
 import {mountAdmin} from './admin.mjs';
 import {mountAssistant,renderContacts} from './assistant-ui.mjs';
 import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
@@ -205,6 +206,11 @@ function boardView() {
     if (!shop) return;
     const hint = draft.mode==='cloud' ? '云端模型 · '+(draft.provider || '') : draft.mode==='offline'?'离线解析':'手动填写';
     const moneyField=(name,label)=>`<label>${label}<input name="${name}" type="number" min="0" max="10000" step=".01" placeholder="不限" value="${fields[name]==null?'':esc((fields[name]/100).toFixed(2))}"></label>`;
+    const now=clock(shop).slice(11);
+    const mins = time => Number(time.slice(0,2))*60 + Number(time.slice(3));
+    const quickTimes=now>=shop.open && now<=shop.cutoff
+      ? timeChoices((shop.pickupSlots ?? ['12:30','13:00','18:00','18:30']).filter(t=>mins(t)>=mins(now)+shop.prep && t<=shop.close))
+      : [];
     review.innerHTML=`<form class="subform" id="review-form"><h3>${editId?'修改请求':'核对后发布'}</h3><p class="statusline">本次填写方式 · ${esc(hint)}</p>
     ${draft.error?`<p class="question" role="alert">${esc(draft.error)}。可重新解析或直接补齐下方字段。</p>`:''}
     ${draft.questions?.length?`<div class="question"><b>请补充或核对</b><ul>${draft.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ul></div>`:''}
@@ -213,17 +219,26 @@ function boardView() {
     <label>菜品<select required name="item">${option('','请选择菜品',fields.item)}${shop.items.map(i=>option(i.id,i.name+' · '+rm(i.price),fields.item)).join('')}</select></label>
     <label>数量<input required name="qty" type="number" min="1" max="20" step="1" value="${esc(fields.qty??(draft.mode==='manual'?1:''))}"></label>
     <p class="wide">取餐日期 · <strong>${esc(pickupDate)}</strong> MYT</p>
+    <div class="wide checkout-quick" aria-label="常用取餐时间（可手动修改）">${quickTimes.map(t=>`<button type="button" class="btn small" data-quick-time="${esc(t)}">${esc(t)}</button>`).join('')}</div>
     <label>最早取餐<input required name="earliest" type="time" value="${esc(fields.earliest)}"></label>
     <label>最晚取餐<input required name="latest" type="time" value="${esc(fields.latest)}"></label>
+    <div class="wide checkout-location">${meetingFields(shop.point,esc,fields.handoff)}</div>
     ${moneyField('budgetPerItem','每份预算上限（RM）')}${moneyField('budgetTotal','总预算上限（RM）')}${moneyField('minSaving','最低节省金额（RM）')}</div>
     <div class="form-actions"><button class="btn solid" ${dateConflict?'disabled':''}>${editId?'保存修改':'确认发布'}</button>${button('取消','cancel')}</div></form>`;
     const form=review.querySelector('form');
+    wireMeetingFields(form);
+    form.querySelectorAll('[data-quick-time]').forEach(btn=>btn.onclick=()=>{
+      form.elements.earliest.value=btn.dataset.quickTime;
+      form.elements.latest.value=btn.dataset.quickTime;
+    });
     form.querySelector('[data-do=cancel]').onclick=resetEditor;
     form.onsubmit=e=>{
       e.preventDefault();
       busy(e.submitter,async()=>{
         const values=Object.fromEntries(new FormData(form));
-        const request={merchant:shop.id,item:values.item,qty:Number(values.qty),serviceDate:pickupDate,
+        const handoff=normalizeHandoff(values.meeting,values.customMeeting,shop.point);
+        if (!handoff) throw Error('请输入有效的公共交接地点。');
+        const request={merchant:shop.id,item:values.item,qty:Number(values.qty),serviceDate:pickupDate,handoff,
           earliest:values.earliest,latest:values.latest,text:input.elements.text.value,minSaving:Math.round(Number(values.minSaving)*100)};
         if(editId) request.id=editId;
         for(const k of ['budgetPerItem','budgetTotal']) if(values[k]!=='') request[k]=Math.round(Number(values[k])*100);
@@ -257,7 +272,8 @@ function boardView() {
       });
     }else if(trigger.dataset.do==='pickup') busy(trigger,async()=>{
       await change({type:'pickup-volunteer',id:r.id});notify('已登记：这单你去拿，你不用分摊配送费。');
-    }else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
+    });
+    else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
       await change({type:'confirm',id:r.id,key:trigger.closest('[data-key]').dataset.key});notify('已确认自己的金额和取餐时间。');
     });
   };
@@ -297,6 +313,7 @@ function renderOrders(){
     const assistant = r.assistant;
     return `<article class="own-card" data-request="${esc(r.id)}"><h3>${esc(shop?.name)}</h3>
     <p>${esc(item?.name)} × ${esc(r.qty)}${addonLabel}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
+    ${r.handoff ? `<p class="meta">我的交接偏好：${esc(r.handoff)}</p>` : ''}
     ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(ownSubtotal)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
     ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
