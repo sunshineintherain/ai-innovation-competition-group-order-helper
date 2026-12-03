@@ -1,6 +1,7 @@
 // Conversational group-order agent with layered guardrails, order optimization tools, and lifecycle hooks.
 // The server owns identity, prices, stock, seats, order state, and deterministic + zero-temp authorization checks.
 import {randomUUID} from 'node:crypto';
+import {normalizeHandoff, pickupTimePattern, timeChoices} from './public/order-checkout.mjs';
 import {availableMerchants} from './board.mjs';
 import {inspect, quoteOptions} from './engine.mjs';
 import {memberAction} from './member-board.mjs';
@@ -12,6 +13,7 @@ import {
   minutes,
   clock,
   availableSlots,
+  canPickAt,
   normalizeAddons,
   readableAddons,
   itemFits,
@@ -440,7 +442,7 @@ export function syncNatural(state, actorId) {
       status = {state: 'none'};
     } else if (!mine) {
       if (status.state === 'needs_my_confirmation') {
-        notice(draft, 'needs-confirmation', `${status.partner} 想加入你的${place}。两人成团后你预计付 ${rm(status.pay)}。同意的话直接回我一句就能成单；想再等等也没关系。`);
+        notice(draft, 'needs-confirmation', `${status.partner} 想加入你的${place}。两人成团后你预计付 ${rm(status.pay)}。同意的话请先核对取餐时间和交接位置；想再等等也没关系。`);
       } else if (status.state === 'waiting_partner_confirmation') {
         notice(draft, 'candidate', `你已成为${place}的候选成员，等发起人同意后成单。`);
       } else if (status.state === 'complete') {
@@ -467,6 +469,13 @@ export function syncNatural(state, actorId) {
 
 /* ------------------------------------------------------------------ view */
 
+function checkoutSlots(state, option) {
+  if (option.type !== 'publish') return [option.time];
+  const board = state.members[option.mode];
+  const shop = board && availableMerchants(board).find(shop => shop.id === option.merchant);
+  return timeChoices(shop ? availableSlots(shop, board.now) : [], option.time);
+}
+
 export function naturalView(state, user, draft) {
   const status = orderStatus(state, user.id, draft.orderId);
   const pendingOption = draft.pending?.kind === 'option' ? draft.known?.[draft.pending.ref] : null;
@@ -487,7 +496,11 @@ export function naturalView(state, user, draft) {
     message: last?.text,
     matched: status.state === 'complete',
     status: publicStatus(status),
-    pending: pendingOption ? publicCard(pendingOption) : draft.pending?.kind === 'confirm' ? {kind: 'confirm'} : null,
+    pending: pendingOption ? {...publicCard(pendingOption), times:checkoutSlots(state,pendingOption)}
+      : status.state === 'needs_my_confirmation' ? {
+          kind:'confirm', groupKey:status.groupKey, time:status.pickup, point:status.point,
+          store:status.store, product:status.product, quantity:status.quantity, pay:status.pay,
+        } : null,
     preferences: draft.prefs ?? {},
     modelStatus: draft.modelStatus,
     modelNote: draft.modelNote,
@@ -1046,7 +1059,7 @@ function activeStatusError(status) {
   }
 }
 
-function executeWrite(next, user, draft, op, snap, expected) {
+function executeWrite(next, user, draft, op, snap, expected, handoff) {
   const status = orderStatus(next, user.id, draft.orderId);
   if (op === 'confirm') {
     if (status.state !== 'needs_my_confirmation') return {ok: false, error: 'nothing_to_confirm', my_order: modelStatus(status)};
@@ -1055,6 +1068,7 @@ function executeWrite(next, user, draft, op, snap, expected) {
     }
     if (status.multipleOffers) return {ok: false, error: 'multiple_offers', detail: '这单有多项优惠，请在订单页选择'};
     memberAction(next.members, user, {type: 'confirm', id: draft.orderId, key: status.groupKey});
+    if (handoff) next.members[status.mode].requests.find(r=>r.id===draft.orderId).handoff=handoff;
     return {ok: true, done: 'confirmed', my_order: modelStatus(orderStatus(next, user.id, draft.orderId))};
   }
   if (op === 'cancel') {
@@ -1089,6 +1103,7 @@ function executeWrite(next, user, draft, op, snap, expected) {
         own.item === option.item &&
         own.earliest === option.time &&
         own.qty === option.quantity &&
+        (!handoff || own.handoff === handoff) &&
         !own.targetPeer === (op === 'start') &&
         JSON.stringify(own.addons ?? []) === JSON.stringify(option.order.addons ?? [])) {
       return {ok: true, done: 'already', my_order: modelStatus(status)};
@@ -1098,6 +1113,7 @@ function executeWrite(next, user, draft, op, snap, expected) {
   const id = keep ?? randomUUID();
   const request = {...option.order, id: keep, ...(op === 'join' ? {awaitHost: true} : {})};
   if (draft.willPickup === true) request.willPickup = true;
+  if (handoff) request.handoff = handoff;
   delete request.owner;
   delete request.alias;
   if (op === 'start') delete request.targetPeer;
@@ -1273,6 +1289,7 @@ export async function runNaturalTurn({
   messageId,
   action,
   promptConfig,
+  requireCheckout = false,
   hooks: customHooks,
   read,
   write,
@@ -1378,6 +1395,45 @@ export async function runNaturalTurn({
       }
       if (!alive()) throw Object.assign(Error('请先登录。'), {status: 401});
     }
+    let handoff, expected;
+    if (requireCheckout && op !== 'cancel') {
+      const status = op === 'confirm' ? orderStatus(read(), user.id, start.orderId) : null;
+      if (status && status.state !== 'needs_my_confirmation') {
+        return {ok:false,error:'nothing_to_confirm',detail:'当前没有可以确认的拼单'};
+      }
+      const checkout = action?.checkout;
+      const wantTime = snap?.time ?? status?.pickup;
+      const point = snap?.point ?? status?.point;
+      if (!checkout) {
+        turn.checkoutNeeded = {snap};
+        if (snap) turn.pending = {kind:'option',ref:snap.ref};
+        return {ok:false,error:'checkout_required',detail:'请先确认取餐时间和交接位置'};
+      }
+      if (status && checkout.groupKey !== status.groupKey) {
+        return {ok:false,error:'changed',detail:'成员或报价已变化，请重新核对'};
+      }
+      expected = status?.groupKey;
+      handoff = normalizeHandoff(checkout.meeting, checkout.customMeeting, point);
+      if (checkout.point !== point || !handoff || typeof checkout.time !== 'string' || !pickupTimePattern.test(checkout.time)) {
+        return {ok:false,error:'invalid_checkout',detail:'请选择有效的取餐时间和交接位置'};
+      }
+      if (checkout.time !== wantTime) {
+        if (op !== 'start') return {ok:false,error:'fixed_time',detail:'已有拼单的共同取餐时间不能单独改变，请重新查询其他时段'};
+        const state = read();
+        const board = state.members[snap.mode];
+        const shop = availableMerchants(board).find(x=>x.id===snap.merchant);
+        const item = shop?.items.find(x=>x.id===snap.item);
+        if (!item || snap.order.date!==board.now.slice(0,10) || !canPickAt(shop,board.now,checkout.time)) {
+          return {ok:false,error:'invalid_time',detail:'该时间不在商家的可取餐时段，请换一个时间'};
+        }
+        const option = makeOption(snap.mode,shop,item,{...snap.order,earliest:checkout.time,latest:checkout.time},
+          undefined,undefined,{now:board.now});
+        if (!option) return {ok:false,error:'unavailable',detail:'这个时段暂不可用，请重新查询'};
+        turn.known[option.ref] = option;
+        turn.pending = {kind:'option',ref:option.ref};
+        return {ok:false,error:'time_changed',detail:'取餐时间已改，请确认新报价',new_quote:modelQuote(option)};
+      }
+    }
     const result = write(next => {
       const draft = next.assistant[user.id];
       const outcome = executeWrite(
@@ -1386,7 +1442,8 @@ export async function runNaturalTurn({
         draft,
         op,
         snap,
-        op === 'confirm' ? start.pending?.groupKey ?? orderStatus(read(), user.id, start.orderId).groupKey : undefined,
+        op === 'confirm' ? expected ?? start.pending?.groupKey ?? orderStatus(next, user.id, start.orderId).groupKey : undefined,
+        handoff,
       );
       if (outcome.abort) {
         delete outcome.abort;
@@ -1598,6 +1655,14 @@ export async function runNaturalTurn({
     trace.promptVersion = promptConfig?.versionLabel ?? 'offline';
   }
   if (!reply) reply = fallbackReply(status);
+  if (turn.checkoutNeeded) {
+    const ref = turn.checkoutNeeded.snap?.ref;
+    reply = {
+      message:'下单前请先核对取餐时间和交接位置，选好后再提交。',
+      show:ref ? [ref] : [],
+      pendingRef:ref,
+    };
+  }
 
   async function modelLoop() {
     const currentState = read();
@@ -1608,6 +1673,8 @@ export async function runNaturalTurn({
     const messages = [
       {role: 'system', content: stepPrompt.systemPrompt},
       {role: 'system', content: '业务上下文（服务器事实）：' + redactText(JSON.stringify(ctxObj))},
+      ...(requireCheckout ? [{role:'system',content:
+        '明确同意后先请求办理工具核对。若返回 checkout_required，必须引导用户选择取餐时间和交接位置，不得说已经发起、加入或成单，也不得代填。'}] : []),
       ...historyMessages(draft),
       {role: 'user', content: redactText(text)},
     ];

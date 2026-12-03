@@ -75,7 +75,9 @@ function startMockModel() {
     }
     if (/建个拼单|帮我开团/.test(userMsg)) {
       const wantDorm=/宿舍/.test(userMsg);
-      const target=ctx.shown_options.findLast(o=>o.kind==='发起新拼单' && (wantDorm?o.store.includes('宿舍'):o.store.includes('图书馆'))) ?? ctx.shown_options.findLast(o=>o.kind==='发起新拼单');
+      const matching=ctx.shown_options.filter(o=>o.kind==='发起新拼单' && (wantDorm?o.store.includes('宿舍'):o.store.includes('图书馆')));
+      const target=matching.findLast(o=>o.pickup_time===ctx.conditions.pickup_time) ?? matching.at(-1) ??
+        ctx.shown_options.findLast(o=>o.kind==='发起新拼单');
       return respond({name:'start_group',arguments:JSON.stringify({ref:target?.ref,user_words:wantDorm?'建个拼单':'帮我开团'})});
     }
     if (/无糖/.test(userMsg)) return respond({name:'search_options',arguments:JSON.stringify({sugar:'none',time:'19:30'})});
@@ -175,6 +177,32 @@ async function run() {
         .some(bubble=>bubble.textContent.normalize('NFKC')===expected),text.normalize('NFKC'));
       return {data:payload,sent:received.request().postDataJSON()};
     }
+    async function checkout(page, op, location='merchant', {cancelFirst=false}={}) {
+      const trigger=page.locator(`[data-card-op="${op}"]`).last();
+      const dialog=page.locator('#checkout-dialog');
+      await trigger.click();
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('[name=meeting]').inputValue(),'');
+      assert.equal(await dialog.locator('[name=time]').inputValue(),'');
+      if (cancelFirst) {
+        const before=(await api(page,'my-board')).data.requests.length;
+        await button(dialog,'返回').click();
+        await dialog.waitFor({state:'hidden'});
+        assert.equal((await api(page,'my-board')).data.requests.length,before);
+        await trigger.click();
+      }
+      const time=await dialog.locator('[name=time] option').nth(1).getAttribute('value');
+      await dialog.locator('[name=time]').selectOption(time);
+      await dialog.locator('[name=meeting]').selectOption(location==='merchant'?'merchant':'custom');
+      if(location!=='merchant') await dialog.locator('[name=customMeeting]').fill(location);
+      const response = page.waitForResponse(value=>value.url()===url+'/api/assistant' &&
+        value.request().method()==='POST' && value.request().postDataJSON()?.action?.op===op);
+      await button(dialog,'确认提交').click();
+      const received=await response;
+      assert.equal(received.status(),200);
+      return {data:await received.json(),sent:received.request().postDataJSON()};
+    }
+
     async function closeMatch(page) {
       const dialog=page.locator('#match-dialog');
       if (await dialog.isVisible()) await button(dialog,'关闭').click();
@@ -238,13 +266,16 @@ async function run() {
 
     // 5. Explicit authorization -> creates exactly 1 dorm-shop sugar-free 19:30 order; replay is idempotent.
     const startText='室友说可以，就选宿舍那家，麻烦帮我建个拼单吧。';
-    const started=await message(a,startText);
+    await message(a,startText);
+    assert.equal((await api(a,'my-board')).data.requests.length,0);
+    const started=await checkout(a,'start','图书馆正门',{cancelFirst:true});
     const boardA1=(await api(a,'my-board')).data;
     assert.equal(boardA1.requests.length,1);
     assert.equal(boardA1.requests[0].merchant,'residence-milk-tea');
     assert.equal(boardA1.requests[0].item,'sugar-free');
     assert.equal(boardA1.requests[0].earliest,'19:30');
     assert.equal(boardA1.requests[0].budgetTotal,1200);
+    assert.equal(boardA1.requests[0].handoff,'图书馆正门');
     const replayedStart=await api(a,'assistant',started.sent);
     assert.equal(replayedStart.status,200);
     assert.equal((await api(a,'my-board')).data.requests.length,1,'Replaying start must remain idempotent');
@@ -258,20 +289,24 @@ async function run() {
     const bQuote=await message(b,'我想跟宿舍茶摊那一单，我要付多少钱？');
     assert.match(bQuote.data.chat.message,/RM\s*9\.5|9\.50|九块五|9\.5/);
     assert.equal((await api(b,'my-board')).data.requests.length,0,'Asking price must not create an order');
-    const bJoin=await message(b,'价格合适，算我一份吧。');
+    await b.setViewportSize({width:390,height:844});
+    await message(b,'价格合适，算我一份吧。');
+    const bJoin=await checkout(b,'join');
     assert.equal((await api(b,'my-board')).data.requests.length,1);
     assert.equal(bJoin.data.chat.status.state,'waiting_partner_confirmation');
     assert.equal((await api(b,'assistant',bJoin.sent)).status,200);
     assert.equal((await api(b,'my-board')).data.requests.length,1,'Replaying join must remain idempotent');
 
     // 7. C tries to join the already-occupied order -> rejected, 0 orders for C.
-    const cStale=await message(c,'价格合适，算我一份吧。');
+    await message(c,'价格合适，算我一份吧。');
+    const cStale=await checkout(c,'join');
     assert.equal((await api(c,'my-board')).data.requests.length,0,'Third user must not overwrite full seat');
     assert.ok(!cStale.data.chat.matched);
 
     // 8. A proactively receives join notice without asking, then confirms in natural chat.
     await thread(a).locator('.notice-bubble[data-kind="needs-confirmation"]').waitFor({timeout:10000});
-    const aConfirm=await message(a,'行，同意他加入，成单吧。');
+    await message(a,'行，同意他加入，成单吧。');
+    const aConfirm=await checkout(a,'confirm','图书馆正门');
     assert.equal(aConfirm.data.chat.matched,true);
 
     // 9. B proactively receives completion notice; both see each other's WhatsApp; C sees nothing.
@@ -308,9 +343,11 @@ async function run() {
     // 10. Host withdrawal race: C opens a new order, B joins, C withdraws -> B gets host-left notice.
     await message(c,'我想买一杯图书馆茶摊的奶茶，晚上七点半取，十二块以内。');
     await message(c,'好，帮我开团吧。');
+    await checkout(c,'start');
     assert.equal((await api(c,'my-board')).data.requests.length,1);
     await message(b,'我想再拼一杯奶茶，现在还有别人开团吗？');
     await message(b,'可以，算我一份吧。');
+    await checkout(b,'join');
     assert.equal((await api(b,'my-board')).data.requests.length,2); // 1 completed + 1 new join
     await thread(c).locator('.notice-bubble[data-kind="needs-confirmation"]').waitFor({timeout:10000});
     await message(c,'这单我不要了，帮我撤回吧。');

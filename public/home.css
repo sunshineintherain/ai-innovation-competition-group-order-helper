@@ -209,3 +209,10 @@ button:disabled{opacity:.6;cursor:wait}
   .prompt-tabs{grid-template-columns:1fr}
   .chat-actions{grid-template-columns:1fr}
 }
+
+/* Keep the final review compact and scrollable on phones. */
+#checkout-dialog { width: min(calc(100% - 2rem), 29rem); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+#checkout-dialog .subform, .checkout-location { display: grid; gap: .65rem; }
+#checkout-dialog label, .checkout-location label { display: grid; gap: .25rem; }
+#checkout-dialog [hidden], .checkout-location [hidden] { display: none; }
+.checkout-quick { display: flex; flex-wrap: wrap; gap: .45rem; }

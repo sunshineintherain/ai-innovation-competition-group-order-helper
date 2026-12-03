@@ -205,6 +205,7 @@ export function matches(state, user) {
         key: group.key,
         shop: group.summary?.shop ?? shop?.name,
         point: group.summary?.point ?? own.point,
+        handoff: own.handoff,
         pickup: group.pickup,
         date: own.date,
         offer: group.offer,
