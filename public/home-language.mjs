@@ -1,6 +1,9 @@
 import {getLanguage, saveLanguage, STORAGE_KEY} from './language.mjs';
 
 const english = new Map(Object.entries({
+  '用户名可包含空格、符号和表情，共 2 至 40 个字符。':'Use 2 to 40 characters. Spaces, symbols, and emoji are welcome.',
+  '用户名须为 2 至 40 个字符，且不能包含换行或控制字符。':'Use 2 to 40 characters without line breaks or control characters.',
+  '密码长度须为 10 至 128 个字符。':'Use a password with 10 to 128 characters.',
   '跳到主要内容':'Skip to content','正在连接拼单服务…':'Connecting to the group-order service…','马来西亚时间 · MYT (UTC+8)':'Malaysia time · MYT (UTC+8)',
   'AI 拼单助手':'AI Group Order Assistant','我的请求':'My requests','个人资料':'Profile','补填 WhatsApp':'Add WhatsApp','管理后台':'Admin','目录与演示':'Catalog & demo','退出':'Log out',
   '校园拼单':'Campus Group Order','告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。':'Tell the assistant what you want, your budget, and pickup time, or choose an item from the menu.',

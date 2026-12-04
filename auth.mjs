@@ -3,23 +3,14 @@ import {promisify} from 'node:util';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readFileSync, mkdirSync, writeFileSync, linkSync, unlinkSync} from 'node:fs';
+import {credentials, fail} from './credentials.mjs';
+
+export {credentials, fail};
 
 const derive = promisify(scrypt);
 const root = dirname(fileURLToPath(import.meta.url));
 export const store = resolve(process.env.CAMPUS_STATE || resolve(root, '.local', 'board.json'));
 const adminFile = store + '.admin';
-
-export function fail(status, message) {
-  throw Object.assign(new Error(message), {status});
-}
-
-export function credentials(input) {
-  const name = typeof input.name === 'string' ? input.name.trim().normalize('NFKC') : '';
-  if (!/^[\p{L}\p{N}_-]{2,40}$/u.test(name)) fail(400, '账号须为 2 至 40 个字母、汉字、数字、下划线或连字符。');
-  if (typeof input.password !== 'string' || input.password.length < 10 || input.password.length > 128)
-    fail(400, '密码长度须为 10 至 128 个字符。');
-  return {name, login: name.toLowerCase(), password: input.password};
-}
 
 export async function newAccount(name, password, role) {
   const salt = randomBytes(16).toString('hex');

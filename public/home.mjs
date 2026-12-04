@@ -67,7 +67,8 @@ function authView(register=false) {
     <p>告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。</p></section>
     <section class="panel"><div class="auth-title"><h2>${register?'注册账号':'账号登录'}</h2>
     ${button(register?'已有账号，去登录':'注册账号','switch')}</div>
-    <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required minlength="2" maxlength="40"></label>
+    <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required${register?' aria-describedby="username-hint"':''}></label>
+    ${register?'<small id="username-hint">用户名可包含空格、符号和表情，共 2 至 40 个字符。</small>':''}
     <label>密码<input name="password" type="password" autocomplete="${register?'new':'current'}-password" required ${register?'minlength="10"':''} maxlength="128"></label>
     ${register?'<small>密码至少 10 个字符。</small>'+whatsappField():''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div>`;
   main.querySelector('[data-do=switch]').onclick = () => authView(!register);
