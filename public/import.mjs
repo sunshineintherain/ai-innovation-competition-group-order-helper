@@ -24,23 +24,23 @@ export function renderImport(container, state, act, i18n) {
         .catalog-import h3,.catalog-import h4{margin:0 0 .55rem}
         .catalog-import p{line-height:1.55;margin:.4rem 0 .85rem}
         .catalog-import .ci-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
-        .catalog-import .ci-pane,.catalog-import .ci-directory{border:1px solid #d6ded4;background:white;border-radius:16px;padding:clamp(16px,2vw,25px)}
+        .catalog-import .ci-pane,.catalog-import .ci-directory{border:1px solid #e5dcc0;background:white;border-radius:16px;padding:clamp(16px,2vw,25px)}
         .catalog-import .ci-directory{margin-top:16px}
         .catalog-import .ci-tools,.catalog-import .ci-dirrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
         .catalog-import .ci-dirrow{justify-content:space-between;padding:6px 0}
-        .catalog-import button,.catalog-import .ci-file{font:inherit;cursor:pointer;border:1px solid #becdc3;background:#fff;color:#173c32;border-radius:8px;padding:.5rem .75rem;line-height:1.35}
-        .catalog-import .ci-primary{background:#184d3d;color:white;border-color:#184d3d}
+        .catalog-import button,.catalog-import .ci-file{font:inherit;cursor:pointer;border:1px solid #c9a227;background:#fff;color:#252d44;border-radius:6px;padding:.5rem .75rem;line-height:1.35}
+        .catalog-import .ci-primary{background:#252d44;color:#f6f1e6;border-color:#252d44}
         .catalog-import button:disabled{opacity:.45;cursor:default}
-        .catalog-import .ci-path{display:block;font:11px/1.5 monospace;color:#496055;overflow-wrap:anywhere}
-        .catalog-import .ci-entry{padding:.55rem 0;border-bottom:1px solid #e4e8e4;overflow-wrap:anywhere}
-        .catalog-import .ci-review{color:#855014;font-weight:650}
+        .catalog-import .ci-path{display:block;font:11px/1.5 monospace;color:#5b6472;overflow-wrap:anywhere}
+        .catalog-import .ci-entry{padding:.55rem 0;border-bottom:1px solid #e5dcc0;overflow-wrap:anywhere}
+        .catalog-import .ci-review{color:#252d44;font-weight:650}
         .catalog-import label{display:block;font:inherit}
-        .catalog-import textarea{width:100%;display:block;background:#fbfcfa;color:#172f26;border:1px solid #b9c9bf;border-radius:8px;padding:.7rem;font:13px/1.5 monospace;margin:.35rem 0 .7rem;resize:vertical}
+        .catalog-import textarea{width:100%;display:block;background:#fffdf6;color:#1f2430;border:1px solid #d9cba3;border-radius:8px;padding:.7rem;font:13px/1.5 monospace;margin:.35rem 0 .7rem;resize:vertical}
         .catalog-import .ci-public{display:flex;gap:8px;align-items:flex-start;margin:.8rem 0;line-height:1.45}
         .catalog-import .ci-public input{width:auto;margin:.3rem 0 0}
-        .catalog-import .ci-fix{width:100%;font:inherit;color:inherit;border:1px solid #b9c9bf;border-radius:6px;padding:.45rem;margin:.3rem 0 .6rem;background:white}
+        .catalog-import .ci-fix{width:100%;font:inherit;color:inherit;border:1px solid #d9cba3;border-radius:6px;padding:.45rem;margin:.3rem 0 .6rem;background:white}
         .catalog-import input[type=file]{width:100%;font:inherit;font-size:.85rem;margin:.4rem 0 .7rem}
-        .catalog-import .ci-download{display:inline-block;margin:.55rem 1rem .2rem 0;font-size:.85rem;color:#275744;text-decoration:underline}
+        .catalog-import .ci-download{display:inline-block;margin:.55rem 1rem .2rem 0;font-size:.85rem;color:#252d44;text-decoration:underline}
         @media(max-width:720px){.catalog-import .ci-grid{grid-template-columns:1fr}}
       </style>
       <div class="ci-directory" data-directory></div>

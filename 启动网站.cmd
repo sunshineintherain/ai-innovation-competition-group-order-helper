@@ -87,6 +87,7 @@ call :scan_dir_node "%USERPROFILE%\.fnm\node-versions" "v*" "installation\node.e
 if defined CAMPUS_NODE exit /b 0
 
 call :try_node "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe"
+call :try_node "%USERPROFILE%\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
 exit /b 0
 
 :scan_dir_node

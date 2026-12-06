@@ -70,7 +70,7 @@ function authView(register=false) {
     <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required${register?' aria-describedby="username-hint"':''}></label>
     ${register?'<small id="username-hint">用户名可包含空格、符号和表情，共 2 至 40 个字符。</small>':''}
     <label>密码<input name="password" type="password" autocomplete="${register?'new':'current'}-password" required ${register?'minlength="10"':''} maxlength="128"></label>
-    ${register?'<small>密码至少 10 个字符。</small>'+whatsappField():''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div>`;
+    ${register?'<small>密码至少 10 个字符。</small>'+whatsappField():''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div><div class="auth-mascot" aria-hidden="true"><img src="/pigeon-dance.webp" alt=""></div>`;
   main.querySelector('[data-do=switch]').onclick = () => authView(!register);
   main.querySelector('form').onsubmit = e => {
     e.preventDefault();

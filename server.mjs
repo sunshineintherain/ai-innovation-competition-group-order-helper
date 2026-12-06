@@ -71,9 +71,9 @@ function startSession(req, account) {
   sessions.set(token, {user, expires:Date.now()+ttl});
   return {user,token};
 }
-const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json'};
+const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp'};
 const staticFiles = new Map([['/','public/home.html'],['/demo','public/index.html']]);
-for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs'])
+for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','pigeon-dance.webp'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
