@@ -21,6 +21,7 @@ const STARTER_PROMPTS = [
 export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
   main.innerHTML = `<div class="page-head assistant-head"><h1>AI 拼单助手</h1>
     <p>直接跟校园拼单搭子聊聊想吃什么、预算或取餐时间；左侧可随时翻看菜单与店铺优惠，点选菜品一键让搭子帮你算最省方案。</p></div>
+    <div class="assistant-mascot" aria-hidden="true"><img src="/pigeon-dance.webp" alt=""></div>
     <div class="assistant-layout">
       <section class="panel product-panel" aria-labelledby="product-title">
         <section id="matched-orders" hidden><h2>已配对订单</h2><div></div></section>
@@ -42,6 +43,10 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
         <header><span class="assistant-symbol" aria-hidden="true">✦</span><h2 id="chat-title" tabindex="-1">拼单对话</h2>
           <button class="btn small waiting-toggle" type="button" aria-expanded="false" aria-controls="waiting-panel">等待拼单</button></header>
         <div id="chat-thread" class="chat-thread" aria-live="polite" aria-relevant="additions text"></div>
+        <div id="chat-thinking" class="chat-thinking" aria-hidden="true" hidden>
+          <span class="think-orb"><span class="think-ring"><i></i><i></i><i></i></span><span class="think-core">✦</span></span>
+          <span class="think-text"><span>正在翻菜单，看看今天有什么好吃的</span><span>正在比价，帮你算最省的一单</span><span>正在找同一家店的同学…</span></span>
+        </div>
         <div id="chat-actions" class="chat-actions"></div>
         <form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input">回复助手</label>
           <input id="chat-input" name="text" maxlength="250" placeholder="例如：想喝杯奶茶，预算 12 块，晚上七点取，怎么拼最划算？" autocomplete="off" required>
@@ -71,6 +76,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
   const get = selector => main.querySelector(selector);
   const menuSearch = get('#menu-search'), menuCatalog = get('#menu-catalog'), scopeTabs = get('.menu-scope-tabs');
   const chatForm = get('#chat-form'), thread = get('#chat-thread'), actions = get('#chat-actions');
+  const chatThinking = get('#chat-thinking');
   const error = get('#chat-error'), dialog = get('#match-dialog'), content = get('#match-content');
   const waiting = get('#waiting-panel'), toggle = get('.waiting-toggle'), backdrop = get('.waiting-backdrop');
   const waitingScope = get('#waiting-scope');
@@ -329,6 +335,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     }
     actions.querySelectorAll('button').forEach(button => { button.disabled = busy; });
     for (const control of chatForm.elements) control.disabled = busy;
+    chatThinking.hidden = !busy;
 
     const model = get('#model-status');
     const status = chat?.modelStatus;
