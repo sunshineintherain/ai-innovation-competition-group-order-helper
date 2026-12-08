@@ -201,10 +201,20 @@ async function run() {
     }
 
     async function clickCardAction(page, selector) {
+      await page.locator(selector).click();
+      const dialog = page.locator('#checkout-dialog');
+      await dialog.waitFor();
+      const time = dialog.locator('[name=time]');
+      const quotedTime = await time.locator('option').nth(1).getAttribute('value');
+      await time.selectOption(quotedTime);
+      const dorm = dialog.locator('[name=dorm]');
+      if (await dorm.count()) await dorm.selectOption('LY1');
+      const willingness = dialog.locator('[name=willPickup]');
+      if (await willingness.count()) await willingness.selectOption('no');
       const waitResp = page.waitForResponse(
         r => r.url() === url + '/api/assistant' && r.request().method() === 'POST',
       );
-      await page.locator(selector).click();
+      await dialog.locator('[data-checkout-submit]').click();
       const resp = await waitResp;
       assert.equal(resp.status(), 200);
       return resp.json();
@@ -244,8 +254,7 @@ async function run() {
 
     // 4. TeaDesktop specifies 18:30 & 2 cups -> receives both publish quote card and cross-store badge (.quote-badge[data-opt="cross_store"]), then starts waiting order
     await sendChat(a, '放学后六点半拿两杯经典奶茶');
-    await a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').waitFor();
-    assert.equal(await a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').innerText(), '跨店成团');
+    await a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').getByText('跨店成团', {exact: true}).first().waitFor();
     await clickCardAction(a, '#chat-thread .quote-card [data-card-op="start"]');
 
     // 5. Open '等待拼单' drawer, filter by other shop / 18:30 / 奶茶 / ready, and click [data-waiting-id] ('问问这单')
