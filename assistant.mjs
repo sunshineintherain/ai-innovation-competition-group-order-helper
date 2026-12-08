@@ -3,6 +3,7 @@ import {allocate, evaluate, hasStock, inspect, quoteOptions} from './engine.mjs'
 import {assistantProvider} from './agent.mjs';
 import {ensureDraft, naturalView} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
+import {isDorm} from './public/order-checkout.mjs';
 
 const modes = ['demo', 'live'];
 const timeValue = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
@@ -140,7 +141,9 @@ export function waitingEntries(state, user, draft) {
     const current = board.requests.find(r => r.id === draft?.orderId && r.owner === user.id);
     const refTime = current?.earliest ?? draft?.prefs?.time;
     for (const peer of board.requests) {
-      if (unavailable.has(peer.id) || peer.date !== board.now.slice(0, 10) || (current?.dorm && current.dorm !== peer.dorm)) continue;
+      if (unavailable.has(peer.id) || peer.date !== board.now.slice(0, 10) ||
+          (!isDorm(peer.dorm) && peer.owner !== user.id) ||
+          (current?.dorm && current.dorm !== peer.dorm)) continue;
       const shop = merchants.find(shop => shop.id === peer.merchant);
       const item = shop?.items.find(item => item.id === peer.item);
       if (!item) continue;
@@ -215,6 +218,8 @@ export function matches(state, user) {
         dorm: group.dorm,
         deliveryClass: group.deliveryClass,
         runnerAssignment: group.runnerAssignment,
+        feeSubsidy: group.feeSubsidy ?? 0,
+        pickupRebate: group.pickupRebate ?? 0,
         rows: group.rows.map(row => {
           const order = orders.find(order => order.id === row.id);
           const fallbackProducts = [{item: order?.item, qty: order?.qty}, ...(order?.addons ?? [])]

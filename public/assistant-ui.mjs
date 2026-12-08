@@ -247,7 +247,10 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       ${row.products.map(item => esc(item.name) + ' × ' + item.qty).join('、')} · ${rm(row.pay)}</li>`).join('')}</ul>
       <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${match.runner
       ? `<p class="meta">${match.runnerAssignment === 'random' ? '随机指定取餐人：' : '取餐人：'}${esc(match.runner)}${match.dorm ? `，从学校门口取整单，带到 ${esc(match.dorm)} 楼下` : ''}。</p>`
-      : match.dorm ? '<p class="meta">餐厅直送宿舍楼下。</p>' : ''}${renderContacts(match.contacts, esc)}`;
+      : match.dorm ? '<p class="meta">餐厅直送宿舍楼下。</p>' : ''}
+      ${match.feeSubsidy ? `<p class="meta">当时取餐人免配送费分摊 ${rm(match.feeSubsidy)}。</p>` : ''}
+      ${match.pickupRebate ? `<p class="meta">当时平台取餐补贴 ${rm(match.pickupRebate)}。</p>` : ''}
+      ${renderContacts(match.contacts, esc)}`;
     if (content.dataset.content !== html) {
       content.innerHTML = html;
       content.dataset.content = html;

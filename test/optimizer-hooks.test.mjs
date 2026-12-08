@@ -79,6 +79,8 @@ test('1. 跨时段寻拼（findCrossTimeOptions）：目标时段无人拼单时
       earliest: '18:30',
       latest: '18:30',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'peer-1830'});
 
@@ -92,6 +94,8 @@ test('1. 跨时段寻拼（findCrossTimeOptions）：目标时段无人拼单时
       earliest: '19:00',
       latest: '19:00',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'peer-1900'});
 
@@ -142,6 +146,8 @@ test('1. 跨时段寻拼（findCrossTimeOptions）：目标时段无人拼单时
       earliest: '18:30',
       latest: '18:30',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'peer-fee-1830'});
 
@@ -208,33 +214,18 @@ test('1. 跨时段寻拼（findCrossTimeOptions）：目标时段无人拼单时
     user: userA,
     text: '好，那就改到 18:30 算我一个',
     messageId: randomUUID(),
+    action: {op: 'join', ref: crossRef, checkout: {
+      time: known[crossRef].time, point: known[crossRef].point,
+      deliveryClass: known[crossRef].deliveryClass, dorm: 'LY1', willPickup: false,
+    }},
+    requireCheckout: true,
     promptConfig: resolveChatPrompt(harness.state.agent),
     read: harness.read,
     write: harness.write,
-    model: {
-      step: async messages => {
-        const toolMsg = messages.find(m => m.role === 'tool');
-        if (!toolMsg) {
-          return {
-            content: '',
-            toolCalls: [{id: 'j1', name: 'join_group', arguments: JSON.stringify({ref: crossRef, user_words: '算我一个'})}],
-            model: 'mock',
-          };
-        }
-        const out = JSON.parse(toolMsg.content);
-        assert.equal(out.ok, true);
-        assert.equal(out.done, 'joined');
-        return {
-          content: '',
-          toolCalls: [{id: 'r2', name: 'reply_to_user', arguments: JSON.stringify({message: '已经帮你提交加入 18:30 的拼单啦。', follow_up_question: '等对方确认期间还要看看别的吗？'})}],
-          model: 'mock',
-        };
-      },
-      authorize: async () => ({authorized: true, reason: '明确同意加入'}),
-    },
   });
 
-  assert.equal(joinTrace.status, 'ready');
+  assert.equal(joinTrace.status, 'button');
+  assert.match(joinTrace.steps.find(step => step.tool === 'join_group').result, /"ok":true/);
   const joinedReq = harness.state.members.demo.requests.find(r => r.owner === userA.id);
   assert.equal(joinedReq.merchant, 'campus-tea-express');
   assert.equal(joinedReq.earliest, '18:30');
@@ -255,6 +246,8 @@ test('2. 跨餐馆同款/同类替代（findCrossStoreOptions）：突破原店�
       earliest: '18:30',
       latest: '18:30',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'peer-courtyard-1830'});
 
@@ -268,6 +261,8 @@ test('2. 跨餐馆同款/同类替代（findCrossStoreOptions）：突破原店�
       earliest: '19:00',
       latest: '19:00',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'peer-library-1900'});
 
@@ -534,19 +529,14 @@ test('3. 餐馆优惠与起送智能加购（findAddonOptimizations + 全链路 
     user: userB,
     text: '好，帮我发起',
     messageId: randomUUID(),
+    action: {op: 'start', ref: bobPublishRef, checkout: {
+      time: '18:30', point: pairHarness.state.assistant[userB.id].known[bobPublishRef].point,
+      deliveryClass: 2, dorm: 'LY1', willPickup: false,
+    }},
+    requireCheckout: true,
     promptConfig: resolveChatPrompt(pairHarness.state.agent),
     read: pairHarness.read,
     write: pairHarness.write,
-    model: {
-      step: async messages => {
-        const toolMsg = messages.find(m => m.role === 'tool');
-        if (!toolMsg) {
-          return {content: '', toolCalls: [{id: 'bw1', name: 'start_group', arguments: JSON.stringify({ref: bobPublishRef, user_words: '帮我发起'})}], model: 'mock'};
-        }
-        return {content: '', toolCalls: [{id: 'br2', name: 'reply_to_user', arguments: JSON.stringify({message: '已发起。', follow_up_question: '还要看别的吗？'})}], model: 'mock'};
-      },
-      authorize: async () => ({authorized: true, reason: '同意发起'}),
-    },
   });
 
   // 阿狸想点 18:30 暮色茶铺 1 杯经典奶茶（RM6），合单 RM18 差 RM2 才满 RM20 起送 -> analyze_optimizations + check_option
@@ -609,21 +599,14 @@ test('3. 餐馆优惠与起送智能加购（findAddonOptimizations + 全链路 
     user: userA,
     text: '太划算了，带上茶冻算我一个',
     messageId: randomUUID(),
+    action: {op: 'join', ref: aliceJoinAddonRef, checkout: {
+      time: '18:30', point: pairHarness.state.assistant[userA.id].known[aliceJoinAddonRef].point,
+      deliveryClass: 2, dorm: 'LY1', willPickup: false,
+    }},
+    requireCheckout: true,
     promptConfig: resolveChatPrompt(pairHarness.state.agent),
     read: pairHarness.read,
     write: pairHarness.write,
-    model: {
-      step: async messages => {
-        const toolMsg = messages.find(m => m.role === 'tool');
-        if (!toolMsg) {
-          return {content: '', toolCalls: [{id: 'aj1', name: 'join_group', arguments: JSON.stringify({ref: aliceJoinAddonRef, user_words: '算我一个'})}], model: 'mock'};
-        }
-        const res = JSON.parse(toolMsg.content);
-        assert.equal(res.ok, true);
-        return {content: '', toolCalls: [{id: 'ar2', name: 'reply_to_user', arguments: JSON.stringify({message: '已带上茶冻申请加入啦。', follow_up_question: '等大熊点同意就成单，还要看别的吗？'})}], model: 'mock'};
-      },
-      authorize: async () => ({authorized: true, reason: '明确同意加入'}),
-    },
   });
 
   await runNaturalTurn({
@@ -670,6 +653,8 @@ test('3. 餐馆优惠与起送智能加购（findAddonOptimizations + 全链路 
       earliest: '12:30',
       latest: '12:30',
       manualMatch: true,
+      dorm: 'LY1',
+      willPickup: false,
     },
   }, {assistant: true, newId: 'senja-peer'});
 

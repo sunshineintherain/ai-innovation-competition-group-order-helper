@@ -4,6 +4,8 @@ import {seed} from '../board.mjs';
 import {validateCatalog} from '../catalog.mjs';
 import {initialBoard, memberAction, syncMemberCatalog} from '../member-board.mjs';
 import {deliveryFields} from '../public/order-checkout.mjs';
+import {listOptions, revalidate} from '../optimizer.mjs';
+import {matches, waitingEntries} from '../assistant.mjs';
 
 const userA = {id: 'u-alice', name: '阿狸'};
 const userB = {id: 'u-bob', name: '大熊'};
@@ -102,4 +104,37 @@ test('direct dorm delivery still matches by building and has no collector',()=>{
   const group=settle(a,b);
   assert.equal(group.deliveryClass,1);
   assert.equal(group.runner,undefined);
+});
+
+test('legacy waiting orders without a building produce no join quote or joinable waiting row',()=>{
+  const members=initialBoard(seed());
+  syncMemberCatalog(members,merchant);
+  const board=members.demo;
+  const old={...requestBase,id:'old',owner:userA.id,alias:userA.name,date:board.now.slice(0,10),
+    assistant:true,manualMatch:true,minSaving:0};
+  board.requests.push(old);
+  const state={members};
+  const options=listOptions(state,userB,{merchant:merchant.name,product:'测试奶茶',time:'18:30'});
+  assert.equal(options.some(option=>option.type==='join'),false);
+  assert.equal(waitingEntries(state,userB,null).some(entry=>entry.peer.id===old.id),false);
+  const stale={...options[0],type:'join',target:old.id};
+  assert.equal(revalidate(state,userB,stale).status,'unavailable');
+});
+
+test('legacy completed orders retain their collector and recorded pickup payments',()=>{
+  const members=initialBoard(seed());
+  syncMemberCatalog(members,merchant);
+  const board=members.demo;
+  board.requests=[
+    {...requestBase,id:'old-a',owner:userA.id,alias:userA.name,date:board.now.slice(0,10)},
+    {...requestBase,id:'old-b',owner:userB.id,alias:userB.name,date:board.now.slice(0,10)},
+  ];
+  board.groups=[{key:'historical',status:'complete',ids:['old-a','old-b'],
+    runner:'old-a',pickup:'18:30',offer:'Shared order fee',total:1450,
+    feeSubsidy:150,pickupRebate:75,rows:[{id:'old-a',pay:650},{id:'old-b',pay:800}]}];
+  const [order]=matches({members,accounts:[userA,userB]},userA);
+  assert.equal(order.runner,userA.name);
+  assert.equal(order.feeSubsidy,150);
+  assert.equal(order.pickupRebate,75);
+  assert.equal(order.dorm,undefined);
 });

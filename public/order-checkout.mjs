@@ -4,6 +4,7 @@ const dormGroups = [
   Array.from({length: 6}, (_, i) => `D${i + 1}`),
 ];
 const dorms = new Set(dormGroups.flat());
+export const isDorm = value => dorms.has(value);
 
 export const deliveryClassOf = shop => shop?.deliveryClass === 1 ? 1 : 2;
 
@@ -12,7 +13,7 @@ export function deliveryLabel(shop) {
 }
 
 export function checkoutDelivery(shop, input) {
-  if (!dorms.has(input.dorm)) throw Error('请从列表选择宿舍楼。');
+  if (!isDorm(input.dorm)) throw Error('请从列表选择宿舍楼。');
   if (deliveryClassOf(shop) === 1) return {dorm: input.dorm, deliveryClass: 1};
   if (typeof input.willPickup !== 'boolean') throw Error('请选择是否愿意去学校门口取餐。');
   return {dorm: input.dorm, deliveryClass: 2, willPickup: input.willPickup};

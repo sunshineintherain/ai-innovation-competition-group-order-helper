@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {deliveryClassOf} from './public/order-checkout.mjs';
+import {deliveryClassOf, isDorm} from './public/order-checkout.mjs';
 import {availableMerchants} from './board.mjs';
 import {evaluate, hasStock, inspect, quoteOptions} from './engine.mjs';
 
@@ -316,6 +316,7 @@ export function revalidate(state, user, snap) {
   if (!peer || peer.date !== board.now.slice(0, 10)) {
     return {status: 'withdrawn', why: '发起人已撤回这单'};
   }
+  if (!isDorm(peer.dorm)) return {status: 'unavailable', why: '这条旧请求尚未填写宿舍楼'};
   if (board.groups.some(group => group.ids.includes(peer.id))) {
     return {status: 'full', why: '这单已经有人先加入，名额满了'};
   }
@@ -339,7 +340,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false} = {}) {
       const times = availableSlots(shop, board.now);
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer &&
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
         (!prefs.dorm || peer.dorm === prefs.dorm));
       const fittingItems = shop.items.filter(item => itemFits(item, prefs));
       for (const item of fittingItems) {
@@ -485,7 +486,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
       if (!slots.length) continue;
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer &&
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
         (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
       if (!peers.length) continue;
 
@@ -638,7 +639,7 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
 
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer &&
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
         (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
 
       for (const item of shop.items) {
@@ -834,7 +835,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
     const unavailable = new Set(board.groups.flatMap(g => g.ids));
     const peers = board.requests.filter(peer =>
       peer.merchant === shop.id && peer.owner !== user.id &&
-      peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer &&
+      peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
         (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
     const baskets = candidateAddonBaskets(shop, baseItem.id);
 

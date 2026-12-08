@@ -321,7 +321,12 @@ function renderOrders(){
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';
 }
 function pickupSection(g){
-  if (!g.dorm) return '';
+  if (!g.dorm) {
+    const runner = g.runnerAlias ? `<p class="meta">取餐人：${esc(g.runnerAlias)}。</p>` : '';
+    const subsidy = g.feeSubsidy ? `<p class="meta">当时取餐人免配送费分摊 ${rm(g.feeSubsidy)}。</p>` : '';
+    const rebate = g.pickupRebate ? `<p class="meta">当时平台取餐补贴 ${rm(g.pickupRebate)}。</p>` : '';
+    return runner + subsidy + rebate;
+  }
   if (g.deliveryClass===1) return '<p class="meta">餐厅直送宿舍楼下。</p>';
   if (!g.runnerAlias) return '';
   return `<p class="meta">${g.runnerAssignment==='random' ? '随机指定取餐人：' : '取餐人：'}${esc(g.runnerAlias)}，
