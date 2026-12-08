@@ -1,5 +1,5 @@
 const fields = {
-  merchant: ['id', 'name', 'demo', 'point', 'open', 'close', 'cutoff', 'prep', 'fee', 'minimumSubtotal', 'pickupSlots', 'items', 'offers'],
+  merchant: ['id', 'name', 'demo', 'point', 'deliveryClass', 'open', 'close', 'cutoff', 'prep', 'fee', 'minimumSubtotal', 'pickupSlots', 'items', 'offers'],
   item: ['id', 'name', 'price', 'stock', 'category', 'countsTowardMinimum'],
   offer: ['id', 'name', 'scope', 'thresholdBasis', 'threshold', 'discount', 'cap', 'eligible', 'start', 'end', 'stack', 'type'],
 };
@@ -49,6 +49,8 @@ export function validateCatalog(raw) {
   identifier(raw.id, '$.id');
   label(raw.name, '$.name');
   label(raw.point, '$.point');
+  if (Object.hasOwn(raw, 'deliveryClass') && ![1, 2].includes(raw.deliveryClass))
+    issue('$.deliveryClass', 'Enter 1 for dorm delivery or 2 for school gate delivery.');
   if (typeof raw.demo !== 'boolean') issue('$.demo', 'Set true for a demo merchant or false for an approved public merchant.');
   for (const key of ['open','close','cutoff']) {
     if (typeof raw[key] !== 'string' || !timePattern.test(raw[key])) issue('$.' + key, 'Enter a Malaysia local time in HH:mm format.');

@@ -346,7 +346,7 @@ const server = http.createServer(async(req,res)=>{
           return json(200,await parseIntent(state.agent,body,parseSnapshot(user,body),{draft:path==='/api/admin/trial'}));
         case '/api/my-action': {
           const next = structuredClone(state);
-          memberAction(next.members,user,body);
+          memberAction(next.members,user,body,{requireDelivery:true});
           commit(next,user.id);
           return json(200,myBoard(user));
         }

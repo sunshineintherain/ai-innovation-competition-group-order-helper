@@ -30,6 +30,8 @@ const requestBase = {
   point: '对话测试茶铺柜台',
   earliest: '18:30',
   latest: '18:30',
+  dorm: 'LY1',
+  willPickup: false,
 };
 
 function createHarness() {
@@ -125,42 +127,27 @@ test('1. 报价只写在正文里（中文数字）也算已展示：下一轮�
     '正文里报了价就应该把报价卡补出来',
   );
 
-  // 下一轮用户说「同意」：必须直接加入，不能再被 not_presented 拦下
-  const joinModel = {
-    step: async messages => {
-      const toolMsg = messages.find(m => m.role === 'tool');
-      if (!toolMsg) {
-        return {
-          content: '',
-          toolCalls: [{
-            id: 'c2',
-            name: 'join_group',
-            arguments: JSON.stringify({ref: joinOption.ref, user_words: '同意'}),
-          }],
-          model: 'mock',
-        };
-      }
-      return {
-        content: '',
-        toolCalls: [{
-          id: 'r2',
-          name: 'reply_to_user',
-          arguments: JSON.stringify({message: '加上了，等对方点头。'}),
-        }],
-        model: 'mock',
-      };
-    },
-    authorize: async () => ({authorized: true, reason: '用户明确同意'}),
-  };
-
+  // 用户核对宿舍和取餐意愿后提交，正文报价应仍可直接使用。
+  await runNaturalTurn({
+    user: userA,
+    messageId: randomUUID(),
+    action: {op: 'select', ref: joinOption.ref},
+    promptConfig: resolveChatPrompt(harness.state.agent),
+    read: harness.read,
+    write: harness.write,
+  });
   const trace = await runNaturalTurn({
     user: userA,
     text: '同意，算我一个',
     messageId: randomUUID(),
+    action: {op: 'join', ref: joinOption.ref, checkout: {
+      time: joinOption.time, point: joinOption.point,
+      deliveryClass: joinOption.deliveryClass, dorm: 'LY1', willPickup: false,
+    }},
+    requireCheckout: true,
     promptConfig: resolveChatPrompt(harness.state.agent),
     read: harness.read,
     write: harness.write,
-    model: joinModel,
   });
 
   const joinStep = trace.steps.find(step => step.tool === 'join_group');

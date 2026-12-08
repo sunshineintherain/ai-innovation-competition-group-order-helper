@@ -177,12 +177,12 @@ async function run() {
         .some(bubble=>bubble.textContent.normalize('NFKC')===expected),text.normalize('NFKC'));
       return {data:payload,sent:received.request().postDataJSON()};
     }
-    async function checkout(page, op, location='merchant', {cancelFirst=false}={}) {
+    async function checkout(page, op, {dorm='LY1',willPickup='no',cancelFirst=false}={}) {
       const trigger=page.locator(`[data-card-op="${op}"]`).last();
       const dialog=page.locator('#checkout-dialog');
       await trigger.click();
       await dialog.waitFor();
-      assert.equal(await dialog.locator('[name=meeting]').inputValue(),'');
+      if (op!=='confirm') assert.equal(await dialog.locator('[name=dorm]').count(),1);
       assert.equal(await dialog.locator('[name=time]').inputValue(),'');
       if (cancelFirst) {
         const before=(await api(page,'my-board')).data.requests.length;
@@ -193,8 +193,9 @@ async function run() {
       }
       const time=await dialog.locator('[name=time] option').nth(1).getAttribute('value');
       await dialog.locator('[name=time]').selectOption(time);
-      await dialog.locator('[name=meeting]').selectOption(location==='merchant'?'merchant':'custom');
-      if(location!=='merchant') await dialog.locator('[name=customMeeting]').fill(location);
+      if (op!=='confirm') await dialog.locator('[name=dorm]').selectOption(dorm);
+      const willingness=dialog.locator('[name=willPickup]');
+      if (await willingness.count()) await willingness.selectOption(willPickup);
       const response = page.waitForResponse(value=>value.url()===url+'/api/assistant' &&
         value.request().method()==='POST' && value.request().postDataJSON()?.action?.op===op);
       await button(dialog,'确认提交').click();
@@ -268,14 +269,15 @@ async function run() {
     const startText='室友说可以，就选宿舍那家，麻烦帮我建个拼单吧。';
     await message(a,startText);
     assert.equal((await api(a,'my-board')).data.requests.length,0);
-    const started=await checkout(a,'start','图书馆正门',{cancelFirst:true});
+    const started=await checkout(a,'start',{cancelFirst:true});
     const boardA1=(await api(a,'my-board')).data;
     assert.equal(boardA1.requests.length,1);
     assert.equal(boardA1.requests[0].merchant,'residence-milk-tea');
     assert.equal(boardA1.requests[0].item,'sugar-free');
     assert.equal(boardA1.requests[0].earliest,'19:30');
     assert.equal(boardA1.requests[0].budgetTotal,1200);
-    assert.equal(boardA1.requests[0].handoff,'图书馆正门');
+    assert.equal(boardA1.requests[0].dorm,'LY1');
+    assert.equal(boardA1.requests[0].deliveryClass,1);
     const replayedStart=await api(a,'assistant',started.sent);
     assert.equal(replayedStart.status,200);
     assert.equal((await api(a,'my-board')).data.requests.length,1,'Replaying start must remain idempotent');
@@ -306,7 +308,7 @@ async function run() {
     // 8. A proactively receives join notice without asking, then confirms in natural chat.
     await thread(a).locator('.notice-bubble[data-kind="needs-confirmation"]').waitFor({timeout:10000});
     await message(a,'行，同意他加入，成单吧。');
-    const aConfirm=await checkout(a,'confirm','图书馆正门');
+    const aConfirm=await checkout(a,'confirm');
     assert.equal(aConfirm.data.chat.matched,true);
 
     // 9. B proactively receives completion notice; both see each other's WhatsApp; C sees nothing.

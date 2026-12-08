@@ -3,6 +3,7 @@ import {allocate, evaluate, hasStock, inspect, quoteOptions} from './engine.mjs'
 import {assistantProvider} from './agent.mjs';
 import {ensureDraft, naturalView} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
+import {isDorm} from './public/order-checkout.mjs';
 
 const modes = ['demo', 'live'];
 const timeValue = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
@@ -26,7 +27,7 @@ function candidateOrders(board, shop, request) {
   );
   return board.requests.filter(peer =>
     peer.owner !== request.owner &&
-    peer.merchant === shop.id &&
+    peer.merchant === shop.id && peer.dorm === request.dorm &&
     peer.date === request.date &&
     peer.earliest <= request.earliest &&
     request.earliest <= peer.latest &&
@@ -115,6 +116,7 @@ function joinPreview(user, draft, sel, board, shop, peer) {
     date: peer.date,
     earliest: time,
     latest: time,
+    dorm: existing?.dorm ?? peer.dorm,
     ...(peer.manualMatch ? {targetPeer: peer.id} : {}),
     ...(existing?.merchant === shop.id && existing.addons?.length ? {addons: existing.addons} : {}),
   };
@@ -139,7 +141,9 @@ export function waitingEntries(state, user, draft) {
     const current = board.requests.find(r => r.id === draft?.orderId && r.owner === user.id);
     const refTime = current?.earliest ?? draft?.prefs?.time;
     for (const peer of board.requests) {
-      if (unavailable.has(peer.id) || peer.date !== board.now.slice(0, 10)) continue;
+      if (unavailable.has(peer.id) || peer.date !== board.now.slice(0, 10) ||
+          (!isDorm(peer.dorm) && peer.owner !== user.id) ||
+          (current?.dorm && current.dorm !== peer.dorm)) continue;
       const shop = merchants.find(shop => shop.id === peer.merchant);
       const item = shop?.items.find(item => item.id === peer.item);
       if (!item) continue;
@@ -211,6 +215,9 @@ export function matches(state, user) {
         offer: group.offer,
         total: group.total,
         runner: group.runner ? orders.find(order => order?.id === group.runner)?.alias ?? null : null,
+        dorm: group.dorm,
+        deliveryClass: group.deliveryClass,
+        runnerAssignment: group.runnerAssignment,
         feeSubsidy: group.feeSubsidy ?? 0,
         pickupRebate: group.pickupRebate ?? 0,
         rows: group.rows.map(row => {

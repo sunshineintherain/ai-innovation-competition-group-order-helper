@@ -1,6 +1,13 @@
 import {getLanguage, saveLanguage, STORAGE_KEY} from './language.mjs';
 
 const english = new Map(Object.entries({
+  '一类 · 直送宿舍楼下':'Class 1 · Dorm entrance','二类 · 仅送学校门口':'Class 2 · School gate only',
+  '宿舍楼':'Dorm building','请选择宿舍楼':'Choose a dorm building','仅匹配同一栋宿舍楼的同学。':'Matches are limited to students in the same dorm building.',
+  '愿意去学校门口取整单，再带到宿舍楼下吗？':'Can you collect the whole order at the school gate and bring it to your dorm entrance?',
+  '请选择取餐意愿':'Choose your pickup preference','愿意':'Yes','不愿意':'No',
+  '成单时优先安排愿意的人；若都不愿意，系统随机指定一位。':'Volunteers have priority. If nobody volunteers, one group member is randomly assigned.',
+  '餐厅直送宿舍楼下。':'The restaurant delivers to the dorm entrance.','宿舍楼：':'Dorm building: ','随机指定取餐人：':'Randomly assigned collector: ',
+
   '用户名可包含空格、符号和表情，共 2 至 40 个字符。':'Use 2 to 40 characters. Spaces, symbols, and emoji are welcome.',
   '用户名须为 2 至 40 个字符，且不能包含换行或控制字符。':'Use 2 to 40 characters without line breaks or control characters.',
   '密码长度须为 10 至 128 个字符。':'Use a password with 10 to 128 characters.',
@@ -34,6 +41,9 @@ function translateDynamic(text) {
     [/^目录共有 (\d+) 家演示商家、(\d+) 家真实商家。$/, 'The catalog contains $1 demo and $2 live restaurants.'],
     [/^演示商家 · (\d+) 家$/, '$1 demo restaurants'], [/^真实商家 · (\d+) 家$/, '$1 live restaurants'],
     [/^当前解析服务 · (.+)$/, 'Current parsing service · $1'], [/^取餐日期 · (.+)$/, 'Pickup date · $1'],
+    [/^(.*) · 一类 · 直送宿舍楼下$/, '$1 · Class 1 · Dorm entrance'],
+    [/^(.*) · 二类 · 仅送学校门口$/, '$1 · Class 2 · School gate only'],
+    [/^(LY[1-9]|D[1-6]) 楼下$/, '$1 entrance'],
     [/^每单费用 (.+)$/, 'Fee per order $1'], [/^共同取餐 (.+)$/, 'Shared pickup $1'], [/^请在 (.+) 前确认 · (.+)$/, 'Confirm by $1 · $2'],
     [/^我的交接偏好：(.*)$/, 'My handoff preference: $1'], [/^取餐人：(.*)$/, 'Pickup volunteer: $1'],
     [/^(.+) 尚未填写 WhatsApp 号码。$/, '$1 has not added a WhatsApp number.'],

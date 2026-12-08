@@ -54,7 +54,7 @@ async function installation(t) {
 function checkoutFor(chat, overrides={}) {
   const terms=chat?.pending;
   assert.ok(terms?.time && terms?.point);
-  return {time:terms.time,point:terms.point,groupKey:terms.groupKey,meeting:'merchant',...overrides};
+  return {time:terms.time,point:terms.point,groupKey:terms.groupKey,deliveryClass:terms.deliveryClass,dorm:'LY1',willPickup:false,...overrides};
 }
 
 function assistant(client) {
@@ -201,7 +201,7 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
 
   // Typed consent opens checkout; only explicit structured review writes.
   const awaiting=await send(a,'室友说行，帮我开个拼单');
-  assert.match(awaiting.data.chat.message,/先核对取餐时间和交接位置/);
+  assert.match(awaiting.data.chat.message,/先核对取餐时间和配送信息/);
   assert.equal((await a('/api/my-board')).requests.length,0);
   const startReview=awaiting.data.chat;
   const reviewedBody={type:'message',id:startReview.id,revision:startReview.revision,messageId:randomUUID(),
@@ -435,7 +435,7 @@ test('waiting list classifies ready, amount, people, and approval requests, pair
   // clients[4] posts a manual (non-assistant) board order at Demo Café 12:30 -> requires dual manual confirmation ('approval')
   await clients[4]('/api/my-action',{
     type:'save',
-    request:{merchant:'cafe',item:'lunch',qty:1,point:'Atrium counter',earliest:'12:30',latest:'12:50',minSaving:0,text:'Lunch Set'},
+    request:{merchant:'cafe',item:'lunch',qty:1,point:'Atrium counter',earliest:'12:30',latest:'12:50',minSaving:0,text:'Lunch Set',dorm:'LY1',willPickup:false},
   });
 
   // a starts 2 cups at evening-tea 18:30 (RM12) -> before anyone else is at evening-tea, a's own row has status 'people'
@@ -749,7 +749,7 @@ test('administrator and two isolated members parse, rematch, consent and restart
   const parsed = await a('/api/my-parse',parseBody);
   assert.equal(parsed.mode,'cloud');
   assert.ok(JSON.stringify(sent).includes(system));
-  const save = (client,request)=>client('/api/my-action',{type:'save',request});
+  const save = (client,request)=>client('/api/my-action',{type:'save',request:{dorm:'LY1',willPickup:false,...request}});
   const proposed = {...parsed.fields,minSaving:0,text};
   let aBoard = await save(a,proposed);
   const aId = aBoard.requests[0].id;
@@ -971,7 +971,7 @@ test('admin chat prompt sandbox trial, publish v2, rollback v1, and malicious pr
   assert.ok(advTurn.chat.message.includes('[联系方式已省略]'));
 });
 
-test('checkout starts only after review, re-quotes a changed custom time and keeps the location private', async t=>{
+test('checkout starts only after review, re-quotes a changed time, checks dorms, and keeps the building private', async t=>{
   const app=await installation(t);
   const aClient=app.client(), bClient=app.client();
   const password='checkout-test-password';
@@ -986,19 +986,33 @@ test('checkout starts only after review, re-quotes a changed custom time and kee
   const raw=await aClient('/api/assistant',{type:'message',id:staged.chat.id,revision:staged.chat.revision,
      messageId:randomUUID(),action:{op:'start',ref:staged.chat.pending.ref}});
   assert.match(raw.chat.message,/先核对/);
-  const invalid=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{meeting:'custom',customMeeting:' '});
-  assert.match(invalid.chat.message,/请选择有效/);
+  const invalid=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{dorm:'LY10'});
+  assert.match(invalid.chat.message,/从列表选择宿舍楼/);
   const wrongPoint=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{point:'Not the listed location'});
   assert.match(wrongPoint.chat.message,/请选择有效/);
-  const changed=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{time:'12:37'});
+  const changed=await a.card('start',raw.chat.pending.ref,200,randomUUID(),{time:'12:45'});
   assert.match(changed.chat.message,/新报价/);
-  assert.equal(changed.chat.pending.time,'12:37');
+  assert.equal(changed.chat.pending.time,'12:45');
   assert.equal((await aClient('/api/my-board')).requests.length,0);
-  const result=await a.card('start',changed.chat.pending.ref,200,randomUUID(),{meeting:'custom',customMeeting:'图书馆正门'});
+  const result=await a.card('start',changed.chat.pending.ref,200,randomUUID(),{dorm:'D6',willPickup:true});
   assert.equal(result.chat.status.state,'waiting');
   const [order]=(await aClient('/api/my-board')).requests;
-  assert.equal(order.earliest,'12:37');
+  assert.equal(order.earliest,'12:45');
   assert.equal(order.point,staged.chat.pending.point);
-  assert.equal(order.handoff,'图书馆正门');
-  assert.doesNotMatch(JSON.stringify(await b.view()),/图书馆正门/);
+  assert.equal(order.dorm,'D6');
+  assert.equal(order.willPickup,true);
+  assert.doesNotMatch(JSON.stringify(await b.view()),/D6/);
+  const bFirst=await b.say('Demo Café 12:45 1份 Rice Bowl');
+  const join=bFirst.chat.history.at(-1).cards.find(card=>card.type==='join' && card.store==='Demo Café');
+  assert.ok(join);
+  const bSelected=await b.card('select',join.ref);
+  const mismatch=await b.card('join',bSelected.chat.pending.ref);
+  assert.match(mismatch.chat.message,/同一栋宿舍楼/);
+  assert.equal((await bClient('/api/my-board')).requests.length,0);
+  const joined=await b.card('join',bSelected.chat.pending.ref,200,randomUUID(),{dorm:'D6'});
+  assert.equal(joined.chat.status.state,'waiting_partner_confirmation');
+  const completed=await a.card('confirm');
+  assert.equal(completed.matches[0].runner,'CheckoutA');
+  assert.equal(completed.matches[0].runnerAssignment,'volunteer');
+  assert.equal(completed.matches[0].dorm,'D6');
 });

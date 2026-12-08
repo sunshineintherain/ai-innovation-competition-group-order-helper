@@ -1,4 +1,4 @@
-import {meetingFields, wireMeetingFields} from './order-checkout.mjs';
+import {deliveryFields, deliveryLabel, formDelivery} from './order-checkout.mjs';
 
 export function renderContacts(contacts, esc) {
   return `<section class="question order-contacts" aria-label="拼单成员的 WhatsApp"><h4>拼单成员的 WhatsApp</h4>
@@ -112,7 +112,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       const isOpen = kw ? true : !closedShops.has(shop.id);
       const feeText = shop.fee ? '配送费 ' + rm(shop.fee) : '免配送费';
       const minText = shop.minimumSubtotal ? '满 ' + rm(shop.minimumSubtotal) + ' 起送' : '';
-      const metaParts = [shop.point, feeText, minText].filter(Boolean);
+      const metaParts = [deliveryLabel(shop), feeText, minText].filter(Boolean);
       const offers = (shop.offers ?? []).map(offer =>
         `<span class="offer-pill" title="${esc(offerSummary(offer))}">✦ ${esc(offer.name)}</span>`).join('');
       const items = (shop.items ?? []).filter(item => {
@@ -241,13 +241,16 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       return;
     }
     const html = `<h2 id="match-title">拼单配对成功</h2><p><strong>${esc(match.shop)}</strong><br>
-      ${esc(match.date)} · ${esc(match.pickup)} 取货 · ${esc(match.point)}</p>
+      ${esc(match.date)} · ${esc(match.pickup)} 取货 · ${match.dorm ? esc(match.dorm)+' 楼下' : esc(match.point)}</p>
       ${match.handoff && match.handoff !== match.point ? `<p>我的交接偏好：${esc(match.handoff)}</p>` : ''}
       <ul class="match-summary">${match.rows.map(row => `<li>${row.mine ? '我的订单' : '对方的订单'} ·
       ${row.products.map(item => esc(item.name) + ' × ' + item.qty).join('、')} · ${rm(row.pay)}</li>`).join('')}</ul>
       <p>${esc(match.offer)} · 合计 ${rm(match.total)}</p>${match.runner
-      ? `<p class="meta">取餐人：${esc(match.runner)}${match.feeSubsidy ? ` · 免配送费分摊 ${rm(match.feeSubsidy)}` : ''}${match.pickupRebate ? ` · 平台取餐补贴 ${rm(match.pickupRebate)}` : ''}。</p>`
-      : '<p class="meta">还缺一个去店里帮忙拿的人，平台把配送费那部分补给你。</p>'}${renderContacts(match.contacts, esc)}`;
+      ? `<p class="meta">${match.runnerAssignment === 'random' ? '随机指定取餐人：' : '取餐人：'}${esc(match.runner)}${match.dorm ? `，从学校门口取整单，带到 ${esc(match.dorm)} 楼下` : ''}。</p>`
+      : match.dorm ? '<p class="meta">餐厅直送宿舍楼下。</p>' : ''}
+      ${match.feeSubsidy ? `<p class="meta">当时取餐人免配送费分摊 ${rm(match.feeSubsidy)}。</p>` : ''}
+      ${match.pickupRebate ? `<p class="meta">当时平台取餐补贴 ${rm(match.pickupRebate)}。</p>` : ''}
+      ${renderContacts(match.contacts, esc)}`;
     if (content.dataset.content !== html) {
       content.innerHTML = html;
       content.dataset.content = html;
@@ -278,7 +281,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       `${card.optBadge ? `<span class="quote-badge" data-opt="${esc(card.optKind || '')}">${esc(card.optBadge)}</span>` : ''}` +
       `${card.mode === 'demo' ? '<small>演示</small>' : ''}</div>` +
       addonsHtml +
-      `<div class="quote-meta">${esc(card.time)} · ${esc(card.point)} · ${priceLine}</div>` +
+      `<div class="quote-meta">${esc(card.time)} · ${deliveryLabel(card)} · ${priceLine}</div>` +
       `${tags ? `<div class="quote-tags">${tags}</div>` : ''}` +
       `${card.reason ? `<small class="quote-reason">${esc(card.reason)}</small>` : ''}` +
       controls +
@@ -321,9 +324,6 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     } else {
       if (chat.pending?.kind === 'confirm') {
         buttons += `<button type="button" class="chat-choice" data-card-op="confirm"><span>确认成单</span><small>同意对方加入你的拼单</small></button>`;
-      }
-      if (chat.status?.pickup?.needed) {
-        buttons += `<button type="button" class="chat-choice" data-pickup-claim><span>我来帮忙取</span><small>这单你去拿，不用分摊配送费</small></button>`;
       }
       if (chat.matched && data.matches?.length) {
         buttons += `<button type="button" class="chat-choice" data-open-latest-match><span>查看订单详情与联系方式</span><small>打开配对订单和对方 WhatsApp</small></button>`;
@@ -474,7 +474,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       <form class="subform" id="checkout-form">
         <p><strong>${esc(terms.store)}</strong> · ${esc(terms.product)} × ${esc(terms.quantity)}
           ${terms.pay != null ? ` · ${op==='start'?'单人上限':'本单应付'} ${rm(terms.pay)}` : ''}</p>
-        <p>商家取餐：<strong>${esc(terms.point)}</strong></p>
+        <p><strong>${deliveryLabel(terms)}</strong></p>
         <label>取餐时间（马来西亚时间）<select name="time" required autofocus>
           <option value="">请选择时间</option>
           ${times.map(time=>`<option value="${esc(time)}">${esc(time)}${time===terms.time?'（当前方案）':''}</option>`).join('')}
@@ -482,12 +482,11 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
         </select></label>
         ${op==='start' ? '<label data-custom-time hidden>自定义取餐时间<input name="customTime" type="time" disabled></label>' :
           '<small>已有拼单的共同取餐时间固定；想换时间请查询其他方案。</small>'}
-        ${meetingFields(terms.point,esc)}
+        ${op === 'confirm' ? (terms.dorm ? `<p>宿舍楼：${esc(terms.dorm)}</p>` : '') : deliveryFields(terms,{dorm:chat.status?.state === 'waiting' ? chat.status.dorm : undefined})}
         <div class="form-actions"><button type="button" class="btn" data-close-checkout>返回</button>
           <button type="submit" class="btn solid" data-checkout-submit>确认提交</button></div>
       </form>`;
     const form = checkoutDialog.querySelector('form');
-    wireMeetingFields(form);
     const chosenTime = () => form.elements.time.value === 'custom' ? form.elements.customTime.value : form.elements.time.value;
     function updateTime() {
       if (form.elements.customTime) {
@@ -507,8 +506,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     form.onsubmit=event=>{
       event.preventDefault();
       if (!form.reportValidity() || busy) return;
-      const checkout = {time:chosenTime(),point:terms.point,meeting:form.elements.meeting.value,
-        ...(form.elements.meeting.value==='custom' ? {customMeeting:form.elements.customMeeting.value} : {}),
+      const checkout = {time:chosenTime(),point:terms.point,deliveryClass:terms.deliveryClass,
+        ...(op==='confirm' ? {} : formDelivery(form)),
         ...(terms.groupKey ? {groupKey:terms.groupKey} : {})};
       checkoutDialog.close();
       send({type:'message',id:chat.id,revision:chat.revision,messageId:crypto.randomUUID(),
@@ -554,10 +553,6 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     const starter = event.target.closest('[data-starter]');
     if (starter) {
       askAgentWithPrompt(starter.dataset.starter);
-      return;
-    }
-    if (event.target.closest('[data-pickup-claim]')) {
-      askAgentWithPrompt('这单我来帮忙拿');
       return;
     }
     onCardClick(event);
