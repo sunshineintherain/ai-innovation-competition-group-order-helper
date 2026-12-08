@@ -1,8 +1,8 @@
-import {normalizeHandoff} from './public/order-checkout.mjs';
-import {randomUUID} from 'node:crypto';
+import {checkoutDelivery, deliveryClassOf} from './public/order-checkout.mjs';
+import {randomInt, randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {validateCatalog} from './catalog.mjs';
-import {evaluate, allocate, requestGoods} from './engine.mjs';
+import {evaluate} from './engine.mjs';
 import {aliases} from './intent.mjs';
 
 export const localNow = (at = Date.now()) => new Date(at+8*3600000).toISOString().slice(0,16);
@@ -22,9 +22,18 @@ const groupDemos = ['group-demos','enriched-demos'].flatMap(file=>
 const teaDemos = JSON.parse(readFileSync(new URL('./fixtures/tea-demos.json',import.meta.url))).map(demoMerchant);
 export function addGroupDemos(s, live = s.directories.live, {member = false} = {}) {
   const fixtures = member ? [...groupDemos,...teaDemos] : groupDemos;
-  const added = fixtures.filter(shop => ![...s.directories.demo, ...live].some(m => m.id === shop.id));
-  s.directories.demo.push(...structuredClone(added));
-  return added.length > 0;
+  let changed = false;
+  for (const fixture of fixtures) {
+    const existing = s.directories.demo.find(shop=>shop.id===fixture.id);
+    if (!existing && !live.some(shop=>shop.id===fixture.id)) {
+      s.directories.demo.push(structuredClone(fixture));
+      changed = true;
+    } else if (existing && existing.deliveryClass == null && fixture.deliveryClass != null) {
+      existing.deliveryClass = fixture.deliveryClass;
+      changed = true;
+    }
+  }
+  return changed;
 }
 export function seed(previous) {
   const merchant=demoMerchant(JSON.parse(readFileSync(new URL('./fixtures/demo.json',import.meta.url))));
@@ -89,6 +98,16 @@ function refresh(s,event,invalid=new Set()){
 function settle(s, group, shop) {
   group.status='complete';
   group.confirmed=[...group.ids];
+  if (group.dorm) {
+    group.deliveryClass=deliveryClassOf(shop);
+    if (group.deliveryClass===2) {
+      const orders=group.ids.map(id=>s.requests.find(r=>r.id===id));
+      const volunteers=orders.filter(order=>order.willPickup===true);
+      const pool=volunteers.length ? volunteers : orders;
+      group.runner=pool[randomInt(pool.length)].id;
+      group.runnerAssignment=volunteers.length ? 'volunteer' : 'random';
+    }
+  }
   if (group.assistant) {
     group.summary={shop:shop.name,point:shop.point,date:s.requests.find(r=>r.id===group.ids[0]).date};
     group.rows.forEach(row=>{
@@ -101,7 +120,7 @@ export function tick(s, now=localNow()){
   if(s.mode==='live' && s.now!==now){s.now=now;refresh(s,'Rechecked the board at '+s.now.slice(11)+' MYT.');return true;}
   return false;
 }
-function cleanRequest(s,input,actor){
+function cleanRequest(s,input,actor,requireDelivery){
   requireValue(input && typeof input==='object','Enter a lunch request.');
   const r=Object.fromEntries(['id','alias','merchant','item','qty','point','date','earliest','latest','minSaving'].map(k=>[k,input[k]]));
   const merchant=s.directories[s.mode].find(m=>m.id===r.merchant);
@@ -111,11 +130,6 @@ function cleanRequest(s,input,actor){
     r.owner=actor.id;
     r.point=merchant?.point;
     r.minSaving=input.minSaving??0;
-    if (input.handoff != null) {
-      requireValue(typeof input.handoff==='string' &&
-        normalizeHandoff('custom',input.handoff)===input.handoff,'请输入有效的交接地点（最多 80 个字）。');
-      r.handoff=input.handoff;
-    }
     for(const field of ['budgetPerItem','budgetTotal']){
       if(input[field]==null) continue;
       requireValue(uint(input[field],1000000),'预算必须是 0 至 RM10,000 的有效金额。');
@@ -123,9 +137,7 @@ function cleanRequest(s,input,actor){
     }
     requireValue(input.text==null || (typeof input.text==='string' && input.text.length<=2000),'需求原文最多 2000 个字符。');
     r.text=input.text??'';
-    // 是否愿意帮忙去店里把整单取回来（取餐人）。取餐人不参与配送费分摊。
-    requireValue(input.willPickup==null || typeof input.willPickup==='boolean','取餐意愿必须是布尔值。');
-    if(input.willPickup===true) r.willPickup=true;
+    if(requireDelivery || input.dorm != null) Object.assign(r,checkoutDelivery(merchant,input));
     if(input.assistant === true){
       r.assistant=true;
       if (input.manualMatch === true) r.manualMatch=true;
@@ -153,19 +165,6 @@ function cleanRequest(s,input,actor){
   requireValue(dateOk(r.date) && (actor || r.date>=s.now.slice(0,10)),'Choose a valid pickup date.');
   requireValue(timeOk(r.earliest)&&timeOk(r.latest)&&r.earliest<=r.latest,'Enter a valid pickup window in time order.');
   return r;
-}
-// 已成单的拼单再有人认领取餐时，平台按该成员原本要分摊的配送费份额报销。
-function pickupFeeShare(s,group,requestId){
-  const first=s.requests.find(r=>r.id===group.ids[0]);
-  const shop=s.directories[s.mode].find(m=>m.id===first?.merchant);
-  if(!shop||!shop.fee) return 0;
-  const lines=group.ids.map(id=>{
-    const request=s.requests.find(r=>r.id===id);
-    const goods=request?requestGoods(request,shop):[];
-    return {id,amount:goods.reduce((sum,g)=>sum+(g?g.amount:0),0)};
-  });
-  const shares=allocate(shop.fee,lines);
-  return shares[group.ids.indexOf(requestId)]??0;
 }
 export function transact(s,a,actor){
   switch(a.type){
@@ -198,10 +197,8 @@ export function transact(s,a,actor){
       refresh(s,'Activated reviewed catalog for '+merchant.name+'.',affected);break;
     }
     case 'save':{
-      const request=cleanRequest(s,a.request,actor);
+      const request=cleanRequest(s,a.request,actor,a.requireDelivery);
       const index=s.requests.findIndex(r=>r.id===request.id);
-      // 平台补贴标记由服务端维护，保存时沿用，不能由客户端伪造。
-      if(index>=0 && s.requests[index].pickupIncentive) request.pickupIncentive=true;
       requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(request.id)),'配对成功的请求已锁定。');
       if(index<0){
         const settled=s.groups.filter(g=>g.assistant && g.status==='complete').flatMap(g=>g.ids).length;
@@ -217,28 +214,6 @@ export function transact(s,a,actor){
       requireValue(!s.groups.some(g=>g.assistant && g.status==='complete' && g.ids.includes(a.id)),'配对成功的请求已锁定。');
       s.requests=s.requests.filter(r=>r.id!==a.id);
       refresh(s,'Withdrew one request and checked the remaining requests.',new Set([a.id]));break;
-    }
-    case 'volunteer': {
-      const request=s.requests.find(r=>r.id===a.id);
-      requireValue(request,'这条拼单请求不存在。');
-      if(request.willPickup) return s;
-      request.willPickup=true;
-      const settled=s.groups.find(g=>g.assistant&&g.status==='complete'&&g.ids.includes(request.id));
-      if(settled){
-        // 已成单的拼单不再改动金额，只登记谁愿意帮忙取餐；平台报销他那一份配送费。
-        if(!settled.runner){
-          settled.runner=request.id;
-          settled.pickupRebate=pickupFeeShare(s,settled,request.id);
-        }
-        log(s,request.alias+' 愿意帮忙取餐。');
-        s.version=randomUUID();
-        break;
-      }
-      // 这单本来没人认领、现在才有人接手：平台出补贴请他取，配送费不由他分摊。
-      const pending=s.groups.find(g=>g.ids.includes(request.id) && g.status!=='complete');
-      if(pending && !pending.runner) request.pickupIncentive=true;
-      refresh(s,request.alias+' 愿意帮忙取餐。',new Set([request.id]));
-      break;
     }
     case 'confirm':{
       const g=s.groups.find(g=>g.key===a.key);

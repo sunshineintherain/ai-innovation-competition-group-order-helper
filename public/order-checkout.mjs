@@ -1,38 +1,42 @@
 export const pickupTimePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export const meetingChoices = ['校园主入口', '食堂入口', '宿舍公共大厅'];
+const dormGroups = [
+  Array.from({length: 9}, (_, i) => `LY${i + 1}`),
+  Array.from({length: 6}, (_, i) => `D${i + 1}`),
+];
+const dorms = new Set(dormGroups.flat());
 
-export function normalizeHandoff(kind, custom, point) {
-  if (kind === 'merchant' && typeof point === 'string' && point) return point;
-  if (meetingChoices.includes(kind)) return kind;
-  if (kind !== 'custom' || typeof custom !== 'string' || /[\p{Cc}\p{Cf}]/u.test(custom)) return null;
-  const value = custom.trim();
-  return value && value.length <= 80 ? value : null;
+export const deliveryClassOf = shop => shop?.deliveryClass === 1 ? 1 : 2;
+
+export function deliveryLabel(shop) {
+  return deliveryClassOf(shop) === 1 ? '一类 · 直送宿舍楼下' : '二类 · 仅送学校门口';
 }
 
-export function meetingFields(point, esc, existing) {
-  const current = existing && existing !== point
-    ? (meetingChoices.includes(existing) ? existing : 'custom')
-    : '';
-  return `<label>交接位置<select name="meeting" required>
-    <option value="">请选择位置</option>
-    <option value="merchant">商家取餐点：${esc(point)}</option>
-    ${meetingChoices.map(place => `<option${place === current ? ' selected' : ''}>${esc(place)}</option>`).join('')}
-    <option value="custom"${current === 'custom' ? ' selected' : ''}>自定义公共地点</option>
+export function checkoutDelivery(shop, input) {
+  if (!dorms.has(input.dorm)) throw Error('请从列表选择宿舍楼。');
+  if (deliveryClassOf(shop) === 1) return {dorm: input.dorm, deliveryClass: 1};
+  if (typeof input.willPickup !== 'boolean') throw Error('请选择是否愿意去学校门口取餐。');
+  return {dorm: input.dorm, deliveryClass: 2, willPickup: input.willPickup};
+}
+
+export function deliveryFields(shop, {dorm, willPickup} = {}) {
+  const choice = (value, label, selected) => `<option value="${value}"${selected ? ' selected' : ''}>${label}</option>`;
+  const gate = deliveryClassOf(shop) === 2;
+  return `<label>宿舍楼<select name="dorm" required>
+    <option value="">请选择宿舍楼</option>
+    ${dormGroups.map((group, i) => `<optgroup label="${i === 0 ? 'LY' : 'D'}">${group.map(code => choice(code,code,code === dorm)).join('')}</optgroup>`).join('')}
   </select></label>
-  <label data-custom-meeting hidden>自定义交接位置<input name="customMeeting" maxlength="80"
-    placeholder="例如：图书馆正门" value="${esc(current === 'custom' ? existing : '')}"></label>
-  <small>其他地点仅记录为你的交接偏好，不会更改商家取餐点。请不要填写住址或房号。</small>`;
+  <small>仅匹配同一栋宿舍楼的同学。</small>
+  ${gate ? `<label>愿意去学校门口取整单，再带到宿舍楼下吗？<select name="willPickup" required>
+    <option value="">请选择取餐意愿</option>
+    ${choice('yes','愿意',willPickup === true)}
+    ${choice('no','不愿意',willPickup === false)}
+  </select></label><small>成单时优先安排愿意的人；若都不愿意，系统随机指定一位。</small>` : ''}`;
 }
 
-export function wireMeetingFields(form) {
-  const sync = () => {
-    const show = form.elements.meeting.value === 'custom';
-    form.querySelector('[data-custom-meeting]').hidden = !show;
-    form.elements.customMeeting.disabled = !show;
-    form.elements.customMeeting.required = show;
-  };
-  form.elements.meeting.addEventListener('change', sync);
-  sync();
+export function formDelivery(form) {
+  const fields = new FormData(form);
+  const answer = fields.get('willPickup');
+  return {dorm: fields.get('dorm'), ...(answer ? {willPickup: answer === 'yes'} : {})};
 }
 
 export function timeChoices(slots, quoted, limit = 4) {

@@ -1,4 +1,4 @@
-import {meetingFields, wireMeetingFields, normalizeHandoff, timeChoices} from './order-checkout.mjs';
+import {deliveryFields, deliveryLabel, formDelivery, timeChoices} from './order-checkout.mjs';
 import {mountAdmin} from './admin.mjs';
 import {mountAssistant,renderContacts} from './assistant-ui.mjs';
 import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
@@ -128,7 +128,7 @@ function clock(shop) { return shop.demo && board.demoNow ? board.demoNow : board
 function restaurantOptions(merchants, selected) {
   return [true,false].map(demo=>{
     const shops=merchants.filter(m=>m.demo===demo);
-    return shops.length ? `<optgroup label="${demo?'演示商家':'真实商家'} · ${shops.length} 家">${shops.map(m=>option(m.id,m.name,selected)).join('')}</optgroup>` : '';
+    return shops.length ? `<optgroup label="${demo?'演示商家':'真实商家'} · ${shops.length} 家">${shops.map(m=>option(m.id,m.name+' · '+deliveryLabel(m),selected)).join('')}</optgroup>` : '';
   }).join('');
 }
 function boardView() {
@@ -161,7 +161,7 @@ function boardView() {
   });
   function updateMenu() {
     const shop = selected();
-    main.querySelector('#menu').innerHTML = shop ? `<p><b>${esc(shop.point)}</b> · ${esc(shop.open)}–${esc(shop.close)} 营业</p>
+    main.querySelector('#menu').innerHTML = shop ? `<p><b>${deliveryLabel(shop)}</b> · ${esc(shop.open)}–${esc(shop.close)} 营业</p>
       <p>${shop.items.map(i=>esc(i.name)+' '+rm(i.price)).join(' · ')}</p>
       <p>每单费用 ${rm(shop.fee)}${shop.minimumSubtotal ? ' · 起送商品小计 '+rm(shop.minimumSubtotal) : ''}</p>
       ${shop.offers.map(o=>`<p>${esc(o.name)} · 合资格商品小计满 ${rm(o.threshold)} ${o.type==='fee-waiver'?'免配送费':'减 '+rm(Math.min(o.discount,o.cap))} · ${o.scope==='group'?'合单适用':o.scope==='solo'?'单点适用':'单点及合单适用'}</p>`).join('')}
@@ -219,18 +219,17 @@ function boardView() {
     ${draft.error?`<p class="question" role="alert">${esc(draft.error)}。可重新解析或直接补齐下方字段。</p>`:''}
     ${draft.questions?.length?`<div class="question"><b>请补充或核对</b><ul>${draft.questions.map(q=>'<li>'+esc(q)+'</li>').join('')}</ul></div>`:''}
     ${dateConflict && draft.mode==='manual'?'<p class="question">当前只支持当天取餐。请修改原文中的日期，并重新确认当天的取餐时间。</p>':''}
-    <p class="summary">${esc(shop.name)} · ${esc(shop.point)}</p><div class="fields">
+    <p class="summary">${esc(shop.name)} · ${deliveryLabel(shop)}</p><div class="fields">
     <label>菜品<select required name="item">${option('','请选择菜品',fields.item)}${shop.items.map(i=>option(i.id,i.name+' · '+rm(i.price),fields.item)).join('')}</select></label>
     <label>数量<input required name="qty" type="number" min="1" max="20" step="1" value="${esc(fields.qty??(draft.mode==='manual'?1:''))}"></label>
     <p class="wide">取餐日期 · <strong>${esc(pickupDate)}</strong> MYT</p>
     <div class="wide checkout-quick" aria-label="常用取餐时间（可手动修改）">${quickTimes.map(t=>`<button type="button" class="btn small" data-quick-time="${esc(t)}">${esc(t)}</button>`).join('')}</div>
     <label>最早取餐<input required name="earliest" type="time" value="${esc(fields.earliest)}"></label>
     <label>最晚取餐<input required name="latest" type="time" value="${esc(fields.latest)}"></label>
-    <div class="wide checkout-location">${meetingFields(shop.point,esc,fields.handoff)}</div>
+    <div class="wide checkout-location">${deliveryFields(shop,fields)}</div>
     ${moneyField('budgetPerItem','每份预算上限（RM）')}${moneyField('budgetTotal','总预算上限（RM）')}${moneyField('minSaving','最低节省金额（RM）')}</div>
     <div class="form-actions"><button class="btn solid" ${dateConflict?'disabled':''}>${editId?'保存修改':'确认发布'}</button>${button('取消','cancel')}</div></form>`;
     const form=review.querySelector('form');
-    wireMeetingFields(form);
     form.querySelectorAll('[data-quick-time]').forEach(btn=>btn.onclick=()=>{
       form.elements.earliest.value=btn.dataset.quickTime;
       form.elements.latest.value=btn.dataset.quickTime;
@@ -240,9 +239,7 @@ function boardView() {
       e.preventDefault();
       busy(e.submitter,async()=>{
         const values=Object.fromEntries(new FormData(form));
-        const handoff=normalizeHandoff(values.meeting,values.customMeeting,shop.point);
-        if (!handoff) throw Error('请输入有效的公共交接地点。');
-        const request={merchant:shop.id,item:values.item,qty:Number(values.qty),serviceDate:pickupDate,handoff,
+        const request={merchant:shop.id,item:values.item,qty:Number(values.qty),serviceDate:pickupDate,...formDelivery(form),
           earliest:values.earliest,latest:values.latest,text:input.elements.text.value,minSaving:Math.round(Number(values.minSaving)*100)};
         if(editId) request.id=editId;
         for(const k of ['budgetPerItem','budgetTotal']) if(values[k]!=='') request[k]=Math.round(Number(values[k])*100);
@@ -274,17 +271,14 @@ function boardView() {
       if(confirm('撤回这条请求？已有的拼单方案会重新计算。')) busy(trigger,async()=>{
         await change({type:'withdraw',id:r.id}); if(editId===r.id) resetEditor();notify('已撤回请求。');
       });
-    }else if(trigger.dataset.do==='pickup') busy(trigger,async()=>{
-      await change({type:'pickup-volunteer',id:r.id});notify('已登记：这单你去拿，你不用分摊配送费。');
-    });
-    else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
+    }else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
       await change({type:'confirm',id:r.id,key:trigger.closest('[data-key]').dataset.key});notify('已确认自己的金额和取餐时间。');
     });
   };
   updateMenu();renderOrders();
 }
 const waitingReasons = new Map([
-  ['Waiting for another request at this merchant and pickup point.','正在等同一家餐厅、同一取餐点的同学发布请求。'],
+  ['Waiting for another request at this merchant and pickup point.','正在等同一家餐厅、同一栋宿舍楼的同学发布请求。'],
   ['Your pickup windows do not overlap.','取餐时段没有交集。可调整自己的时段，或继续等待其他同学。'],
   ['Your pickup window has expired.','这条请求的取餐时间已过。'],
   ['Waiting for the merchant to accept orders on your pickup date.','待取餐当日餐厅接受下单后重新匹配。'],
@@ -317,7 +311,7 @@ function renderOrders(){
     const assistant = r.assistant;
     return `<article class="own-card" data-request="${esc(r.id)}"><h3>${esc(shop?.name)}</h3>
     <p>${esc(item?.name)} × ${esc(r.qty)}${addonLabel}<br>${esc(r.date)} · ${esc(r.earliest)}–${esc(r.latest)}</p>
-    ${r.handoff ? `<p class="meta">我的交接偏好：${esc(r.handoff)}</p>` : ''}
+    ${r.dorm ? `<p class="meta">宿舍楼：${esc(r.dorm)}</p>` : r.handoff ? `<p class="meta">我的交接偏好：${esc(r.handoff)}</p>` : ''}
     ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(ownSubtotal)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
     ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
@@ -326,20 +320,17 @@ function renderOrders(){
   if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';
 }
-function pickupSection(g,r){
-  if(g.runnerAlias){
-    const subsidy=g.feeSubsidy?` · 免配送费分摊 ${rm(g.feeSubsidy)}`:'';
-    const rebate=g.pickupRebate?` · 平台取餐补贴 ${rm(g.pickupRebate)}`:'';
-    const note=g.feeSubsidy||g.pickupRebate?'（平台承担他那一份配送费）':'（配送费照旧大家一起分）';
-    return `<p class="meta">取餐人：${esc(g.runnerAlias)}${subsidy}${rebate}${note}。</p>`;
-  }
-  return `<p class="question"><b>还差一个去拿的人</b><br>帮忙去店里把整单拿回来，平台把配送费那部分补给你。</p>
-  <div class="button-row">${button('我来帮忙取','pickup','solid')}</div>`;
+function pickupSection(g){
+  if (!g.dorm) return '';
+  if (g.deliveryClass===1) return '<p class="meta">餐厅直送宿舍楼下。</p>';
+  if (!g.runnerAlias) return '';
+  return `<p class="meta">${g.runnerAssignment==='random' ? '随机指定取餐人：' : '取餐人：'}${esc(g.runnerAlias)}，
+    从学校门口取整单，带到 ${esc(g.dorm)} 楼下。</p>`;
 }
 function proposal(g,r){
   const own=g.rows.find(row=>row.id===r.id);
   return `<section class="match" data-key="${esc(g.key)}"><h3>${g.status==='complete'?'全员已确认':'拼单方案'}</h3>
-    <p>共同取餐 <b>${esc(g.pickup)}–${esc(g.until)}</b> · ${esc(r.point)}<br><small>请在 ${esc(g.deadline)} 前确认 · ${esc(g.offer)}</small></p>
+    <p>共同取餐 <b>${esc(g.pickup)}–${esc(g.until)}</b> · ${r.dorm ? esc(r.dorm)+' 楼下' : esc(r.point)}<br><small>请在 ${esc(g.deadline)} 前确认 · ${esc(g.offer)}</small></p>
     <div class="group-facts"><div><small>我应付</small><strong>${rm(own.pay)}</strong></div><div><small>我预计节省</small><strong>${savingLabel(own.saving)}</strong></div></div>
     ${g.saving==null?`<p class="meta">${own.solo==null?'我单点未达起送金额。':''} 合单已达到起送金额，单点不可行的成员没有可比较的节省金额。</p>`:''}
     <div class="table-wrap"><table><thead><tr><th scope="col">成员</th><th scope="col">应付</th><th scope="col">节省</th><th scope="col">确认</th></tr></thead><tbody>
@@ -352,7 +343,7 @@ function proposal(g,r){
       <td>${rm(row.pay)}</td><td>${savingLabel(row.saving)}</td><td>${g.confirmed.includes(row.id)?'已确认':'待确认'}</td></tr>`;
     }).join('')}
     </tbody><tfoot><tr class="total"><th scope="row">合计</th><td>${rm(g.total)}</td><td>${savingLabel(g.saving)}</td><td></td></tr></tfoot>
-    </table></div>${pickupSection(g,r)}${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
+    </table></div>${pickupSection(g)}${g.status==='complete'?renderContacts(g.contacts??[],esc):g.confirmed.includes(r.id)?'':
       r.assistant || g.choices?.length>1?'等待聊天中的优惠选择':button('确认我的方案','confirm','solid')}</section>`;
 }
 setInterval(async()=>{
