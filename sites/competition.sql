@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS competition_spaces (
+ id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, expires INTEGER NOT NULL
+);

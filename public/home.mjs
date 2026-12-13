@@ -50,11 +50,11 @@ async function busy(trigger, task) {
   finally { trigger.disabled = false; }
 }
 function header() {
-  nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a>
+  nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a><a href="/competition">Try Live Demo</a>
     <a href="#multi-orders" ${route==='multi'?'aria-current="page"':''}>多人拼单</a>
     <a href="#orders" ${route==='board'?'aria-current="page"':''}>我的请求</a>
     <a href="#profile" ${route==='profile'?'aria-current="page"':''}>${user.whatsappBound?'个人资料':'补填 WhatsApp'}</a>` +
-    (user.role === 'admin' ? `<a href="#admin" ${route==='admin'?'aria-current="page"':''}>管理后台</a><a href="/demo">目录与演示</a>` : '') : '';
+    (user.role === 'admin' ? `<a href="#admin" ${route==='admin'?'aria-current="page"':''}>管理后台</a><a href="/admin-demo">目录与演示</a>` : '') : '';
   account.innerHTML = user ? `<span>${esc(user.name)}</span>` + button('退出','logout') : '';
 }
 account.onclick = e => {
@@ -71,13 +71,22 @@ function authView(register=false) {
   board = null;
   route = 'auth'; header();
   main.innerHTML = `<div class="auth-layout"><section class="auth-hero"><h1>校园拼单</h1>
-    <p>告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。</p></section>
+    <p>告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。</p>
+    <div class="competition-links"><a href="/competition">Try Live Demo</a>
+      <a href="#auth" data-auth="login">Sign In</a>
+      <a href="#auth" data-auth="register">Create Account</a></div>
+    <small>Competition Demo · No registration needed</small></section>
     <section class="panel"><div class="auth-title"><h2>${register?'注册账号':'账号登录'}</h2>
     ${button(register?'已有账号，去登录':'注册账号','switch')}</div>
     <form id="auth" class="stack"><label>用户名<input name="name" autocomplete="username" required${register?' aria-describedby="username-hint"':''}></label>
     ${register?'<small id="username-hint">用户名可包含空格、符号和表情，共 2 至 40 个字符。</small>':''}
     <label>密码<input name="password" type="password" autocomplete="${register?'new':'current'}-password" required ${register?'minlength="10"':''} maxlength="128"></label>
     ${register?'<small>密码至少 10 个字符。</small>'+whatsappField():''}<button class="btn solid">${register?'注册并登录':'登录'}</button></form></section></div><div class="auth-mascot" aria-hidden="true"><img src="/pigeon-dance.webp" alt=""></div>`;
+  for (const link of main.querySelectorAll('[data-auth]')) link.onclick = event => {
+    event.preventDefault();
+    authView(link.dataset.auth === 'register');
+    main.querySelector('#auth input').focus();
+  };
   main.querySelector('[data-do=switch]').onclick = () => authView(!register);
   main.querySelector('form').onsubmit = e => {
     e.preventDefault();
@@ -343,7 +352,7 @@ function renderOrders(){
     ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(ownSubtotal)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
     ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
-    <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a>':button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
+    <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a><a href="/competition">Try Live Demo</a>':button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
   }).join('')||'<p class="muted">还没有发布请求。发布后可在这里查看匹配进展。</p>';
   if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';

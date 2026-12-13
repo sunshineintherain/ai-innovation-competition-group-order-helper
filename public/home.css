@@ -283,3 +283,8 @@ button:disabled{opacity:.6;cursor:wait}
 .multi-page input,.multi-page select{width:100%;min-width:0}
 .multi-page .multi-check{display:flex;align-items:center;gap:.35rem}
 .multi-page .multi-check input{width:auto}
+
+.competition-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:24px 0 10px}
+.competition-links a{color:#fff;padding:10px 0;font-weight:600;font-size:14px}
+.competition-links a:first-child{background:#f6d978;color:#252d44;border-radius:8px;padding:12px 16px;text-decoration:none}
+.auth-hero small{color:#d5dbe6}

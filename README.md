@@ -117,7 +117,7 @@ node test/browser-group-order.cjs
 
 ## 原版英文演示说明
 
-下面的说明描述管理员从“目录与演示”进入的旧版展示工具及其比赛材料。该入口位于 `/demo`，个人账号的请求通过首页管理。
+下面的说明描述管理员从“目录与演示”进入的旧版展示工具及其比赛材料。该入口位于 `/admin-demo`，个人账号的请求通过首页管理。
 A student leaving class at 12:20 has until 12:50 to collect lunch. A second student wants a meal from the same counter. This local English web app checks whether their pickup windows overlap and whether **each student** would benefit after solo discounts and fees. A request stays on the board so a later arrival can unlock an offer.
 
 ## Run the prototype
