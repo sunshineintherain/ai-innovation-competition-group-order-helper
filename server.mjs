@@ -25,6 +25,7 @@ import {demoMerchantPrompt} from './demo-merchant-prompt.mjs';
 import {initialBoard, memberView, memberAction, advanceMember, syncMemberCatalog, memberPickup} from './member-board.mjs';
 import {store, fail, credentials, newAccount, publicAccount, administrator, verifyPassword, whatsappNumber} from './auth.mjs';
 import {assistantView} from './assistant.mjs';
+import {createExecutionRegistry} from './decision-progress.mjs';
 import {runNaturalTurn, syncNatural, ensureDraft, naturalView, redactText} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
 import {multiAction, multiView, reconcileMultiOrders} from './multi-orders.mjs';
@@ -111,7 +112,8 @@ function assistantBoard(user) {
   return {...assistantView(state,user),merchants:[...availableMerchants(state.members.demo),...availableMerchants(state.members.live)]};
 }
 const naturalBusy=new Map();
-const cardLabels={select:'查看报价',start:'确认发起',join:'确认加入',confirm:'确认成单',cancel:'撤回失效申请',hold:'先不办',requirements:'修改我的要求','approve-adjustment':'批准条件调整','new-task':'开始新任务'};
+const assistantProgress=createExecutionRegistry();
+const cardLabels={select:'查看报价',start:'确认发起',join:'确认加入',confirm:'确认成单',cancel:'撤回失效申请',hold:'先不办',requirements:'修改我的要求','approve-adjustment':'批准条件调整','new-task':'开始新任务',what_if_accept:'应用试算',what_if_decline:'弃用试算'};
 
 async function handleNaturalMessage(req,user,body) {
   if (typeof body.messageId!=='string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.messageId))
@@ -125,14 +127,14 @@ async function handleNaturalMessage(req,user,body) {
   }
   const action=body.action && typeof body.action==='object' && !Array.isArray(body.action) &&
     typeof body.action.op==='string' && Object.hasOwn(cardLabels,body.action.op) ?
-    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{}), checkout:body.action.checkout,edit:body.action.edit} : null;
+    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{}), checkout:body.action.checkout,edit:body.action.edit,proposalId:typeof body.action.proposalId==='string'?body.action.proposalId:undefined} : null;
   let text=typeof body.text==='string'?body.text.trim():'';
   if (body.type==='retry-natural') {
     if (!draft || draft.workflow!=='natural' || !draft.lastUserText) fail(409,'没有可重试的消息。');
     text=draft.lastUserText;
   } else if (action && !text) {
     text=(body.language==='en'
-      ? {select:'Review this quote',hold:'Hold off for now',start:'Confirm starting',join:'Confirm joining',confirm:'Confirm the order',cancel:'Withdraw expired request',requirements:'Edit my requirements','approve-adjustment':'Approve requirement adjustment','new-task':'Start a new task'}
+      ? {select:'Review this quote',hold:'Hold off for now',start:'Confirm starting',join:'Confirm joining',confirm:'Confirm the order',cancel:'Withdraw expired request',requirements:'Edit my requirements','approve-adjustment':'Approve requirement adjustment','new-task':'Start a new task',what_if_accept:'Apply this what-if change',what_if_decline:'Keep my original requirements'}
       : cardLabels)[action.op];
   }
   if (!text || text.length>250) fail(400,'聊天消息需为 1 至 250 个字符。');
@@ -149,8 +151,9 @@ async function handleNaturalMessage(req,user,body) {
     authorize:(payload)=>assistantAuthorize(state.agent,payload),
   } : null;
   const promptConfig=resolveChatPrompt(state.agent,{draft:false});
+  const progress=assistantProgress.start(user.id,body.messageId);
   const promise=runNaturalTurn({
-    user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,language:body.language,
+    user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,language:body.language,progress,
     read:()=>{ advance(); return state; },
     write:(fn)=>{
       const next=structuredClone(state);
@@ -164,7 +167,7 @@ async function handleNaturalMessage(req,user,body) {
       if (process.env.CAMPUS_AGENT_TRACE==='1')
         console.log('AGENT',user.name,entry.tool,redactText(JSON.stringify(entry.args)));
     },
-  }).finally(()=>naturalBusy.delete(user.id));
+  }).finally(()=>{progress.finish();naturalBusy.delete(user.id);});
   naturalBusy.set(user.id,{messageId:body.messageId,promise});
   await promise;
 }
@@ -322,6 +325,11 @@ const server = http.createServer(async(req,res)=>{
     if (!user.whatsappBound && body && (path==='/api/assistant' || path==='/api/my-action' ||
         (user.role!=='admin' && path==='/api/my-parse')))
       fail(403,'请先绑定带国家或地区区号的 WhatsApp 号码。');
+    if (req.method==='GET' && path==='/api/assistant/progress') {
+      const id=new URL(req.url,'http://localhost').searchParams.get('id');
+      if(!id || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))fail(400,'聊天消息编号无效。');
+      return json(200,assistantProgress.view(user.id,id));
+    }
     advance();
     if (req.method==='GET') {
       if (path==='/api/multi-orders')

@@ -25,6 +25,34 @@ const STARTER_PROMPTS_EN = [
   {text: 'What is the best lunch deal if I order chicken rice from Fern Table?', hint: 'Check minimum spend and add-ons'},
 ];
 
+const STAGES = {
+  understanding: ['正在理解你的要求', 'Understanding your request'],
+  checking_stores: ['正在查询可用店铺', 'Checking available stores'],
+  finding_partners: ['正在查找兼容伙伴', 'Finding compatible partners'],
+  calculating_prices: ['正在核算价格', 'Calculating prices'],
+  comparing_alternatives: ['正在比较备选方案', 'Comparing alternatives'],
+  waiting_for_approval: ['等待你的批准', 'Waiting for your approval'],
+};
+const COMPLETED_STAGES={
+  understanding:['已处理你的要求','Request checked'],
+  checking_stores:['已查询店铺','Store check completed'],
+  finding_partners:['已查找兼容伙伴','Partner check completed'],
+  calculating_prices:['已核算价格','Price calculations completed'],
+  comparing_alternatives:['已比较备选方案','Comparison completed'],
+};
+export function decisionStageView(event, english) {
+  const {stage, status, facts} = event ?? {};
+  if (!Object.hasOwn(STAGES, stage) || !['started','done','waiting'].includes(status) ||
+      (status === 'waiting') !== (stage === 'waiting_for_approval')) return null;
+  const locale = Number(english);
+  const count = stage === 'checking_stores' ? facts?.checkedStores :
+    stage === 'comparing_alternatives' ? facts?.comparedOptions : undefined;
+  const detail = status === 'done' && Number.isSafeInteger(count) && count >= 0 ?
+    (stage === 'checking_stores' ? [`已检查 ${count} 家店铺`, `${count} ${count === 1 ? 'store' : 'stores'} checked`] :
+      [`已比较 ${count} 个有效方案`, `${count} valid ${count === 1 ? 'option' : 'options'} compared`])[locale] : '';
+  return {stage, status, label: (status==='done'?COMPLETED_STAGES[stage]:STAGES[stage])[locale], detail};
+}
+
 export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMulti}) {
   const english = document.documentElement.lang === 'en';
   const say = (zh,en) => english ? en : zh;
@@ -51,13 +79,11 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       <section class="panel assistant-chat" aria-labelledby="chat-title">
         <header><span class="assistant-symbol" aria-hidden="true">✦</span><h2 id="chat-title" tabindex="-1">拼单对话</h2>
           <button class="btn small waiting-toggle" type="button" aria-expanded="false" aria-controls="waiting-panel">等待拼单</button></header>
-        <details id="requirements-panel" class="requirements-panel"><summary>${say('我的要求','My requirements')}</summary><div id="requirements-content"></div></details>
+        <details id="requirements-panel" class="requirements-panel"><summary>${say('我的要求','My Requirements')}</summary><div id="requirements-content"></div></details>
         <section id="plan-comparison" aria-live="polite"></section>
+        <section id="what-if-panel" class="what-if-panel" aria-live="polite" hidden></section>
+        <div id="decision-execution" class="decision-execution" role="status" hidden></div>
         <div id="chat-thread" class="chat-thread" aria-live="polite" aria-relevant="additions text"></div>
-        <div id="chat-thinking" class="chat-thinking" aria-hidden="true" hidden>
-          <span class="think-orb"><span class="think-ring"><i></i><i></i><i></i></span><span class="think-core">✦</span></span>
-          <span class="think-text"><span>正在翻菜单，看看今天有什么好吃的</span><span>正在比价，帮你算最省的一单</span><span>正在找同一家店的同学…</span></span>
-        </div>
         <div id="chat-actions" class="chat-actions"></div>
         <form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input">回复助手</label>
           <input id="chat-input" name="text" maxlength="250" placeholder="例如：想喝杯奶茶，预算 12 块，晚上七点取，怎么拼最划算？" autocomplete="off" required>
@@ -87,7 +113,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   const get = selector => main.querySelector(selector);
   const menuSearch = get('#menu-search'), menuCatalog = get('#menu-catalog'), scopeTabs = get('.menu-scope-tabs');
   const chatForm = get('#chat-form'), thread = get('#chat-thread'), actions = get('#chat-actions');
-  const chatThinking = get('#chat-thinking');
+  const decisionExecution = get('#decision-execution');
   const error = get('#chat-error'), dialog = get('#match-dialog'), content = get('#match-content');
   const waiting = get('#waiting-panel'), toggle = get('.waiting-toggle'), backdrop = get('.waiting-backdrop');
   const waitingScope = get('#waiting-scope');
@@ -95,7 +121,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   const filters = ['shop', 'time', 'category', 'status'].map(name => get('#waiting-' + name));
 
   let busy = false, polling = false, revision = 0, activeMatch;
-  let unsentMessage;
+  let unsentMessage, activeRun;
   let menuScope = 'all', menuKeyword = '';
   let waitingModeOverride = null;
   const closedShops = new Set();
@@ -268,7 +294,35 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     }
   }
 
-  function renderCard(card, interactive, pendingRef) {
+  const knownMoney=value=>Number.isSafeInteger(value)?rm(value):say('未确认','Not available');
+  const matchLabels={
+    joinable:['已有可加入订单','Existing group available'],
+    waiting:['需要等待伙伴','Waiting for a partner'],
+    approval_required:['需要允许调整条件','Requirement changes need approval'],
+    no_match:['未找到兼容伙伴','No compatible partner found'],
+  };
+  const matchLabel=status=>Object.hasOwn(matchLabels,status)?say(...matchLabels[status]):say('匹配状态未确认','Match status not available');
+  function decisionReason(decision) {
+    if(!decision || english)return decision?.reason;
+    const reasons=[];
+    if(decision.requiresApproval)reasons.push('调整要求前须经你批准。');
+    if(decision.mode==='demo')reasons.push('演示数据。');
+    if (decision.matchingStatus==='joinable') {
+      if (decision.savings>0) reasons.push(`同一购物篮比单点省 ${rm(decision.savings)}。`);
+      else if (decision.savings<0) reasons.push(`比单点同一购物篮多付 ${rm(-decision.savings)}。`);
+      else if (decision.savings===0) reasons.push('与单点同一购物篮价格相同。');
+      else reasons.push('有兼容伙伴，但没有可比较的单点价格。');
+      if (decision.waitingMinutes>0) reasons.push(`额外等待 ${decision.waitingMinutes} 分钟。`);
+    } else if(decision.matchingStatus==='waiting')reasons.push('本方案暂未匹配到兼容伙伴。');
+    return reasons.join(' ')||null;
+  }
+  function renderDecisionMetrics(decision){
+    const moneyRow=(zh,en,value)=>`<div><dt>${say(zh,en)}</dt><dd>${esc(knownMoney(value))}</dd></div>`;
+    const waiting=Number.isSafeInteger(decision.waitingMinutes)?say(`${decision.waitingMinutes} 分钟`,`${decision.waitingMinutes} min`):say('未确认','Not available');
+    return `<dl class="decision-metrics">${moneyRow('单点价格','Solo price',decision.soloPrice)}${moneyRow('拼单价格','Group price',decision.groupPrice)}${moneyRow('你可节省','Your savings',decision.savings)}<div><dt>${say('额外等待','Additional waiting')}</dt><dd>${esc(waiting)}</dd></div><div><dt>${say('匹配状态','Matching status')}</dt><dd>${esc(matchLabel(decision.matchingStatus))}</dd></div></dl>`;
+  }
+
+  function renderCard(card, interactive, pendingRef, comparison=false) {
     const isJoin = card.type === 'join';
     const priceLine = isJoin
       ? `预计实付 <strong>${rm(card.pay)}</strong>${card.soloPay != null && card.soloPay > card.pay ? ` <span class="quote-solo">（单点 ${rm(card.soloPay)}）</span>` : ''}`
@@ -278,55 +332,124 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       : '';
     const tags = [
       card.appliedOffer ? `<span class="offer-pill small-pill">已享 ${esc(card.appliedOffer)}</span>` : '',
-      card.saving > 0 ? `<span class="quote-saving">立省 ${rm(card.saving)}</span>` : '',
+      card.saving > 0 && !(comparison && card.decision) ? `<span class="quote-saving">立省 ${rm(card.saving)}</span>` : '',
       card.overBudget ? '<span class="quote-overbudget">超出预算</span>' : '',
     ].filter(Boolean).join('');
     const isPending = pendingRef === card.ref;
-    const controls = card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}</small>` : interactive && card.matchStatus==='approval_required'
+    const controls = !card.ref ? '' : card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}</small>` : interactive && card.matchStatus==='approval_required'
       ? `<button type="button" class="btn small" data-card-op="approve-adjustment" data-ref="${esc(card.ref)}">${say('允许这些调整并重新报价','Allow these changes and requote')}</button>` : interactive
       ? (isPending
-        ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin ? '确认加入' : '确认发起'}</button><button type="button" class="btn small" data-card-op="hold">先不办</button></div>`
-        : `<div class="quote-actions"><button type="button" class="btn small" data-card-op="select" data-ref="${esc(card.ref)}">核对这个</button></div>`)
+        ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin?say('确认加入','Confirm join'):say('确认发起','Confirm start')}</button><button type="button" class="btn small" data-card-op="hold">${say('先不办','Not now')}</button></div>`
+        : `<div class="quote-actions"><button type="button" class="btn small" data-card-op="select" data-ref="${esc(card.ref)}">${say('核对这个','Review this option')}</button></div>`)
       : '';
     return `<div class="quote-card" data-ref="${esc(card.ref)}">` +
       `<div class="quote-head"><b>${esc(card.store)}</b><span>${esc(card.product)} × ${esc(card.quantity)}</span>` +
       `${card.optBadge ? `<span class="quote-badge" data-opt="${esc(card.optKind || '')}">${esc(card.optBadge)}</span>` : ''}` +
-      `${card.mode === 'demo' ? '<small>演示</small>' : ''}</div>` +
+      `${card.mode === 'demo' ? `<small>${say('演示','Demo')}</small>` : ''}</div>` +
       addonsHtml +
-      `<div class="quote-meta">${esc(card.time)} · ${deliveryLabel(card)} · ${priceLine}</div>` +
+      `<div class="quote-meta">${comparison ? say('取餐：','Pickup: ') : ''}${esc(card.time)} · ${english ? (card.deliveryClass===1?'Dorm delivery':'Campus gate delivery'):deliveryLabel(card)}${comparison && card.decision ? '' : ' · '+priceLine}</div>` +
+      `${comparison && card.decision ? renderDecisionMetrics(card.decision) : ''}` +
       `${tags ? `<div class="quote-tags">${tags}</div>` : ''}` +
-      `${card.reason ? `<small class="quote-reason">${esc(card.reason)}</small>` : ''}` +
-      `${card.matchStatus ? `<p>${esc(say({joinable:'已有可加入订单',waiting:'需要等待伙伴',approval_required:'需要允许调整条件'}[card.matchStatus],{joinable:'Existing group available',waiting:'Waiting for a partner',approval_required:'Requirement changes need approval'}[card.matchStatus]))}</p>` : ''}` +
-      `${card.retained?.length ? `<small>${say('保留：','Kept: ')}${card.retained.map(k=>esc(fieldName(k))).join(' · ')}</small>` : ''}` +
-      `${card.changes?.length ? `<p>${say('变化：','Changes: ')}${card.changes.map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))+(c.allowed?say('（已允许）',' (allowed)'):say('（待批准）',' (approval needed)'))).join(' · ')}</p>` : ''}` +
+      `${(decisionReason(card.decision) ?? card.reason) ? `<p class="quote-reason"><b>${say('推荐理由','Recommendation reason')}:</b> ${esc(decisionReason(card.decision) ?? card.reason)}</p>` : ''}` +
+      `${card.matchStatus && !(comparison && card.decision) ? `<p>${esc(say({joinable:'已有可加入订单',waiting:'需要等待伙伴',approval_required:'需要允许调整条件'}[card.matchStatus],{joinable:'Existing group available',waiting:'Waiting for a partner',approval_required:'Requirement changes need approval'}[card.matchStatus]))}</p>` : ''}` +
+      `${comparison || card.retained?.length ? `<p class="decision-preserved"><b>${say('保留的要求','Requirements preserved')}:</b> ${(card.decision?.requirementsPreserved ?? card.retained ?? []).map(k=>esc(fieldName(k))).join(' · ')||say('无','None')}</p>` : ''}` +
+      `${comparison || card.changes?.length ? `<p class="decision-changes"><b>${say('所需调整','Changes required')}:</b> ${(card.decision?.changesRequired ?? card.changes ?? []).map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))+(c.allowed?say('（已允许）',' (allowed)'):say('（待批准）',' (approval needed)'))).join(' · ')||say('无需调整','None')}</p>` : ''}` +
       controls +
       `</div>`;
   }
 
-  const fieldNames={budget:['预算上限','Budget limit'],time:['理想时间','Ideal pickup'],deadline:['最晚取餐','Latest pickup'],earliest:['最早取餐','Earliest pickup'],merchant:['店铺','Store'],product:['商品','Item'],quantity:['数量','Quantity'],sugar:['糖度','Sugar'],acceptAddons:['接受加购','Allow add-ons']};
+  const fieldNames={budget:['预算上限','Budget limit'],time:['偏好取餐','Preferred pickup'],deadline:['最晚取餐','Latest pickup'],earliest:['最早取餐','Earliest pickup'],merchant:['偏好店铺','Preferred store'],product:['商品','Product'],quantity:['数量','Quantity'],sugar:['糖度','Sugar'],acceptAddons:['加购','Add-ons']};
   const diffFields={store:['店铺','Store'],pay:['应付金额','Payment'],type:['匹配状态','Match status']};
   const fieldName=key=>say(...(fieldNames[key]??diffFields[key]??[key,key]));
   const formatValue=(key,value)=>value==null?say('未确认','Unconfirmed'):['budget','pay'].includes(key)?rm(value):key==='type'?(value==='join'?say('可加入','Joinable'):say('待伙伴','Waiting')):typeof value==='boolean'?(value?say('是','Yes'):say('否','No')):String(value);
+  const conflictLabels={budget:['超预算','Over budget'],deadline:['超过允许时间','Outside allowed time'],stock:['库存不足','Insufficient stock'],minimum:['起送金额不足','Below minimum order'],no_partner:['当前没有兼容伙伴','No current compatible partner'],product_unknown:['商品信息无法确认','Unconfirmed product information'],pickup_unavailable:['未查到可用时间','No pickup slot found'],requirement:['部分要求不匹配','Requirements differ'],permission:['调整尚未获准','Permission needed'],rejected:['已拒绝的策略','Rejected strategy']};
+  const renderConflicts=conflicts=>(conflicts??[]).map(c=>{
+    const label=Object.hasOwn(conflictLabels,c.code)?say(...conflictLabels[c.code]):({
+      no_verified_snack:say('未查到符合条件的小食方案','No verified snack option'),
+      no_verified_other_store:say('未查到符合条件的其他店铺','No verified other-store option'),
+      no_verified_later_pickup:say('未查到符合条件的较晚取餐','No verified later pickup option'),
+    }[c.code]??say('方案受到限制','Option restricted'));
+    const certainty={confirmed:say('已确认','Confirmed'),unknown:say('信息未知','Unknown'),not_found:say('本轮未查到','Not found in this search')}[c.certainty];
+    return `<li>${esc(label)}${certainty?' · '+esc(certainty):''}</li>`;
+  }).join('');
   function renderRequirements(chat) {
     const requirements=chat?.requirements, box=get('#requirements-content');
-    const rows=Object.entries(requirements?.constraints??{}).map(([key,c])=>`<li><b>${esc(fieldName(key))}</b> ${esc(formatValue(key,c.value))} · ${say({hard:'必须满足',soft:'偏好',unconfirmed:'等级待确认'}[c.level],{hard:'Required',soft:'Preferred',unconfirmed:'Priority unconfirmed'}[c.level])}${c.latest?' · '+esc((c.earliest??c.value)+'–'+c.latest):''}<button type="button" class="btn small" data-edit-requirement="${key}">${say('修改','Edit')}</button><button type="button" class="btn small" data-remove-requirement="${key}">${say('撤销','Remove')}</button></li>`).join('');
-    const rejected=(requirements?.rejections??[]).map(r=>`<li>${esc(r.reason)} <button class="btn small" type="button" data-remove-rejection="${esc(r.id)}">${say('撤销拒绝','Undo rejection')}</button></li>`).join('');
+    const constraints=requirements?.constraints ?? {};
+    const history=requirements?.undo ?? {};
+    const historyControls=(key,rejection=false)=>['undo','redo'].filter(op=>(history[op+'able']??[]).includes(key)).map(op=>
+      `<button type="button" class="btn small" data-requirement-history="${op}" data-history-${rejection?'rejection':'field'}="${esc(key)}" aria-label="${esc(say(op==='undo'?'撤销':'恢复',op==='undo'?'Undo':'Redo')+' '+(rejection?say('拒绝','rejection'):fieldName(key)))}">${say(op==='undo'?'撤销':'恢复',op==='undo'?'Undo':'Redo')}</button>`).join('');
+    const priority=(level)=>({hard:say('必须满足','Required'),soft:say('可灵活调整','Flexible'),unconfirmed:say('待确认','Needs clarification')}[level]??say('待确认','Needs clarification'));
+    const displayKeys=[...new Set(['budget','time','earliest','deadline','merchant','product','quantity','acceptAddons',...Object.keys(constraints)])];
+    const rows=displayKeys.map(key=>{
+      const c=constraints[key] ?? (key==='earliest' && constraints.time?.earliest?{value:constraints.time.earliest,level:constraints.time.level}:key==='deadline' && constraints.time?.latest?{value:constraints.time.latest,level:constraints.time.level}:null);
+      return `<li data-requirement-key="${esc(key)}"><b>${esc(fieldName(key))}</b><span>${esc(formatValue(key,c?.value))}${c?.exclusive?say('（不含该时刻）',' (exclusive)'):''}</span><span class="requirement-badge" data-priority="${esc(c?.level??'unconfirmed')}">${priority(c?.level)}</span>
+        <span class="requirement-controls">${c?`<button type="button" class="btn small" data-edit-requirement="${esc(key)}">${say('修改','Edit')}</button>`:''}${constraints[key]?`<button type="button" class="btn small" data-remove-requirement="${esc(key)}">${say('移除','Remove')}</button>`:''}${historyControls(key)}</span></li>`;
+    }).join('');
+    const rejected=(requirements?.rejections??[]).map(r=>`<li>${esc(r.reason)} <button class="btn small" type="button" data-remove-rejection="${esc(r.id)}">${say('撤销拒绝','Undo rejection')}</button>${historyControls(r.id,true)}</li>`).join('');
+    const missingRejections=[...new Set([...(history.undoable??[]),...(history.redoable??[])])].filter(id=>!displayKeys.includes(id)&&!(requirements?.rejections??[]).some(r=>r.id===id));
+    const clarificationLabels={
+      ambiguous_daypart:['请确认是上午还是晚上。','Confirm whether this is a.m. or p.m.'],
+      missing_anchor:['请先确认当前的取餐时间。','Confirm the current pickup time first.'],
+      unknown_product:['请确认你指的是哪件商品。','Confirm which product you mean.'],
+      unknown_rejected_item:['请确认你不想要哪件商品。','Confirm the specific item you want to exclude.'],
+      would_relax_deadline:['延长取餐时间会放宽原期限，需明确批准。','Extending pickup would relax an existing deadline and needs approval.'],
+      would_relax_pickup:['这会放宽已确认的取餐条件，需明确批准。','This would relax a confirmed pickup requirement and needs approval.'],
+      crosses_midnight:['取餐将跨天，请确认具体日期和时间。','Pickup crosses midnight. Confirm the date and time.'],
+      invalid_window:['最早和最晚时间有冲突，请重新确认。','Earliest and latest pickup conflict. Confirm the pickup window.'],
+      would_relax_addons:['加购会改变原限制，需明确批准。','Adding an item would change an existing restriction and needs approval.'],
+    };
+    const clarifications=Object.entries(requirements?.clarifications??{}).map(([field,code])=>`<li><b>${esc(fieldName(field))}:</b> ${esc(say(...(Object.hasOwn(clarificationLabels,code)?clarificationLabels[code]:['请补充这个要求。','Please clarify this requirement.'])))}</li>`).join('');
     const canStartNew=chat && ['none','gone','complete','host_left'].includes(chat.status?.state);
-    const html=`<p>${say('仅用于本次任务；刷新后保留。更新仅在页面在线时展示。','For this task only; saved across refreshes. Updates are shown while this page is online.')}</p><ul>${rows}</ul><ul>${rejected}</ul><form id="requirement-edit"><label>${say('修改一项','Edit one requirement')}<select name="field">${Object.keys(fieldNames).map(k=>`<option value="${k}">${esc(fieldName(k))}</option>`).join('')}</select></label><label>${say('值（预算使用 RM）','Value (budget in RM)')}<input name="value" maxlength="80" required></label><label>${say('约束等级','Priority')}<select name="level"><option value="hard">${say('必须满足','Required')}</option><option value="soft">${say('偏好，调整范围另行确认','Preferred; changes require a range')}</option></select></label><div data-time-range hidden><label>${say('允许最早取餐','Earliest allowed pickup')}<input type="time" name="earliest"></label><label>${say('允许最晚取餐','Latest allowed pickup')}<input type="time" name="latest"></label></div><button class="btn small" type="submit">${say('保存要求','Save requirement')}</button></form>${canStartNew?`<button class="btn small" type="button" data-card-op="new-task">${say('开始新任务','Start a new task')}</button>`:''}`;
-    if(box.dataset.content!==html && !box.contains(document.activeElement)){box.innerHTML=html;box.dataset.content=html;}
+    const html=`<p>${say('仅用于本次任务；刷新后保留。更新仅在页面在线时展示。','For this task only; saved across refreshes. Updates are shown while this page is online.')}</p><ul class="requirements-grid">${rows}</ul><h3>${say('已拒绝的策略','Rejected strategies')}</h3><ul>${rejected || `<li>${say('无','None')}</li>`}${missingRejections.map(id=>`<li>${historyControls(id,true)}</li>`).join('')}</ul><h3>${say('尚未确认的信息','Unconfirmed information')}</h3><ul>${clarifications || `<li>${say('暂无待澄清事项','No clarification pending')}</li>`}</ul><form id="requirement-edit"><label>${say('修改一项','Edit one requirement')}<select name="field">${Object.keys(fieldNames).map(k=>`<option value="${k}">${esc(fieldName(k))}</option>`).join('')}</select></label><label>${say('值（预算使用 RM）','Value (budget in RM)')}<input name="value" maxlength="80" required></label><label>${say('约束等级','Priority')}<select name="level"><option value="hard">${say('必须满足','Required')}</option><option value="soft">${say('可灵活调整','Flexible')}</option></select></label><div data-time-range hidden><label>${say('允许最早取餐','Earliest allowed pickup')}<input type="time" name="earliest"></label><label>${say('允许最晚取餐','Latest allowed pickup')}<input type="time" name="latest"></label></div><label data-exclusive hidden><input type="checkbox" name="exclusive">${say('不含该时刻','Exclude this exact time')}</label><button class="btn small" type="submit">${say('保存要求','Save requirement')}</button></form>${canStartNew?`<button class="btn small" type="button" data-card-op="new-task">${say('开始新任务','Start a new task')}</button>`:''}`;
+    if(box.dataset.content!==html && !box.querySelector('form')?.contains(document.activeElement)){box.innerHTML=html;box.dataset.content=html;}
     const comparison=get('#plan-comparison'), plan=chat?.comparison;
     const event=chat?.replan;
     const eventText=event?`<div class="replan-notice"><b>${say('方案已重新核算','Options recalculated')}</b><p>${say(event.cause==='requirements_changed'?'你的要求发生变化。':'伙伴、库存、目录或报价状态发生变化。',event.cause==='requirements_changed'?'Your requirements changed.':'Partner, inventory, catalog or quote state changed.')}</p><p>${say('保留：','Kept: ')}${event.retained.map(fieldName).map(esc).join(' · ')}</p><p>${event.changes.map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))).join(' · ')||say('暂无可替代方案，原要求仍保留。','No replacement available; requirements are retained.')}</p></div>`:'';
-    const conflicts={budget:['超预算','Over budget'],deadline:['超过允许时间','Outside allowed time'],stock:['库存不足','Insufficient stock'],minimum:['起送金额不足','Below minimum order'],no_partner:['当前没有兼容伙伴','No current compatible partner'],product_unknown:['商品信息无法确认','Unconfirmed product information'],pickup_unavailable:['未查到可用时间','No pickup slot found'],requirement:['部分要求不匹配','Requirements differ'],permission:['调整尚未获准','Permission needed'],rejected:['已拒绝的策略','Rejected strategy']};
-    const result=plan?`${eventText}<label>${say('方案排序','Rank options')}<select id="plan-ranking"><option value="preserve" ${requirements?.ranking==='preserve'?'selected':''}>${say('尽量不改需求','Fewest changes')}</option><option value="fast" ${requirements?.ranking==='fast'?'selected':''}>${say('尽快成团','Join quickly')}</option><option value="price" ${requirements?.ranking==='price'?'selected':''}>${say('优先低价','Lowest price')}</option></select></label><div class="quote-list">${plan.cards.map((card,i)=>`<section><h3>${i===0?say('主推方案','Recommended'):say('备选方案','Alternative')}</h3>${renderCard(card,true,chat?.pending?.ref)}</section>`).join('')}</div>${!plan.cards.length?`<p>${say('当前未找到可行方案','No feasible option found currently')}</p>`:''}<ul>${plan.conflicts.filter(c=>!plan.cards.some(o=>o.matchStatus!=='approval_required')||['minimum','no_partner'].includes(c.code)).map(c=>`<li>${esc(say(...(conflicts[c.code]??[c.code,c.code])))} · ${say({confirmed:'已确认',unknown:'信息未知',not_found:'本轮未查到'}[c.certainty],{confirmed:'Confirmed',unknown:'Unknown',not_found:'Not found in this search'}[c.certainty])}</li>`).join('')}</ul><small>${say('搜索当前目录和等待订单；跨店方案分别结算。','Searched current catalogs and waiting orders. Other-store alternatives use separate checkout.')}${plan.search.limited?say('已达本轮搜索上限，保留已有结果。','Search limit reached; existing results retained.'):''}</small>`:'';
+
+    const result=plan?`${eventText}<label>${say('方案排序','Rank options')}<select id="plan-ranking"><option value="preserve" ${requirements?.ranking==='preserve'?'selected':''}>${say('尽量不改需求','Keep my requirements')}</option><option value="fast" ${requirements?.ranking==='fast'?'selected':''}>${say('尽快成团','Match fastest')}</option><option value="price" ${requirements?.ranking==='price'?'selected':''}>${say('优先低价','Lowest price')}</option></select></label><div class="quote-list">${plan.cards.map((card,i)=>`<section><h3>${i===0?say('主推方案','Recommended'):say('备选方案','Alternative')}</h3>${renderCard(card,true,chat?.pending?.ref,true)}</section>`).join('')}</div>${!plan.cards.length?`<p>${say('当前未找到可行方案','No feasible option found currently')}</p>`:''}<ul>${renderConflicts(plan.conflicts)}</ul><small>${say('搜索当前目录和等待订单；跨店方案分别结算。','Searched current catalogs and waiting orders. Other-store alternatives use separate checkout.')}${plan.search?.limited?say('已达本轮搜索上限，保留已有结果。','Search limit reached; existing results retained.'):''}</small>`:'';
     if(comparison.dataset.content!==result){comparison.innerHTML=result;comparison.dataset.content=result;}
     for(const control of [...box.querySelectorAll('button,input,select'),...comparison.querySelectorAll('button,select')])control.disabled=busy;
+  }
+
+  function renderExecution() {
+    const snapshot=busy?activeRun?.snapshot:data.chat?.execution;
+    const stageRows=new Map();
+    for(const evt of Array.isArray(snapshot?.events)?snapshot.events:[]){
+      const item=decisionStageView(evt,english);
+      if(item) stageRows.set(item.stage,item);
+    }
+    const rows=[...stageRows.values()];
+    const current=busy && snapshot?.active ? rows.filter(row=>row.status==='started'||row.status==='waiting').at(-1) :
+      !busy ? rows.find(row=>row.status==='waiting') : undefined;
+    const done=rows.filter(row=>row.status==='done');
+    const heading=current?.label ?? (busy?say('请求处理中','Request in progress'):say('本轮执行记录','Execution summary'));
+    const out=`<strong>${esc(heading)}</strong>`+(done.length?`<ul>${done.map(row=>`<li>${esc(row.detail||row.label)}</li>`).join('')}</ul>`:'');
+    if(decisionExecution.dataset.content!==out){decisionExecution.innerHTML=out;decisionExecution.dataset.content=out;}
+    decisionExecution.hidden=!busy&&!rows.length;
+  }
+  function renderWhatIf(chat){
+    const box=get('#what-if-panel'), proposal=chat?.whatIf;
+    if(!proposal || proposal.status!=='pending' || !proposal.id){box.hidden=true;return;}
+    const option=value=>value?`<div class="scenario-value"><b>${esc(value.store??'')}</b> ${esc(value.product??'')}${value.quantity!=null?` × ${esc(value.quantity)}`:''}<p>${say('取餐','Pickup')}: ${esc(value.time??say('未确认','Not available'))}</p>${renderDecisionMetrics(value)}</div>`:`<p>${say('没有可用方案','No feasible option')}</p>`;
+    const changes=(proposal.proposedChanges??[]).map(({field,value,removeRejection,allowAny})=>{
+      if(removeRejection){
+        const rejection=chat?.requirements?.rejections?.find(item=>item.id===removeRejection);
+        return `<li>${say('撤销拒绝','Remove restriction')}: ${esc(rejection?.reason??removeRejection)}</li>`;
+      }
+      return `<li>${esc(fieldName(field))}: ${esc(allowAny?say('可换店，首选仍为 ','Alternative stores allowed; preferred: ')+value:formatValue(field,value))}</li>`;
+    }).join('');
+    const html=`<h3>${say('假设试算','What-if analysis')}</h3><p>${say('仅为试算，原要求未变，没有下单。','Simulation only. Your requirements have not changed and no order was placed.')}</p>${proposal.requiresApproval?`<p><strong>${say('调整需要你批准','Requirement changes need your approval')}</strong></p>`:''}<ul>${changes}</ul><div class="what-if-comparison"><section><h4>${say('原方案','Before')}</h4>${option(proposal.before)}</section><section><h4>${say('试算方案','After')}</h4>${option(proposal.after)}</section></div><ul>${renderConflicts(proposal.conflicts)}</ul><div class="quote-actions">${proposal.after?`<button type="button" class="btn small" data-what-if="what_if_accept">${say('采用这些要求','Apply these requirement changes')}</button>`:''}<button type="button" class="btn small" data-what-if="what_if_decline">${say('保留原要求','Keep my original requirements')}</button></div>`;
+    if(box.dataset.content!==html){box.innerHTML=html;box.dataset.content=html;}
+    box.hidden=false;
+    for(const button of box.querySelectorAll('button'))button.disabled=busy;
   }
 
   function render() {
     renderCatalog();
     const chat = data.chat;
     renderRequirements(chat);
+    renderExecution();
+    renderWhatIf(chat);
     const entries = chat?.history ?? [];
     const lastAssistantIndex = entries.reduce((last, entry, index) => entry.role === 'assistant' ? index : last, -1);
     const pendingRef = chat?.pending?.ref;
@@ -372,12 +495,12 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     }
     actions.querySelectorAll('button').forEach(button => { button.disabled = busy; });
     for (const control of chatForm.elements) control.disabled = busy;
-    chatThinking.hidden = !busy;
+
 
     const model = get('#model-status');
     const status = chat?.modelStatus;
     const modelHtml = busy
-      ? '<span>正在思考并查询实时拼单…</span>'
+      ? ''
       : status === 'fallback'
       ? `<span>${say('本轮模型降级，已切换到离线查询。','The model is temporarily unavailable. Offline results are shown.')}</span><button type="button" class="btn small" data-natural-retry>重试 AI 回复</button>`
       : (status === 'offline' || !data.agentName)
@@ -419,11 +542,27 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   async function send(body, onSuccess) {
     if (busy) return;
     busy = true;
+    const run=body.messageId?{id:body.messageId}:null;
+    activeRun=run;
+    let timer;
+    const poll=async()=>{
+      if(!busy||activeRun!==run||!isCurrent())return;
+      try{
+        const result=await api('assistant/progress?id='+encodeURIComponent(run.id));
+        if(busy&&activeRun===run&&isCurrent()){run.snapshot=result;renderExecution();}
+      }catch{
+        // A status request is optional; keep generic request status and do not guess.
+      }finally{
+        if(busy&&activeRun===run&&isCurrent())timer=setTimeout(poll,350);
+      }
+    };
     ++revision;
     error.hidden = true;
     render();
     try {
-      const result = await api('assistant', body);
+      const pending = api('assistant', body);
+      if(run)timer=setTimeout(poll,250);
+      const result = await pending;
       if (!isCurrent()) return;
       data = result;
       onSuccess?.();
@@ -433,6 +572,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       error.hidden = false;
       try { data = await api('assistant'); } catch {}
     } finally {
+      clearTimeout(timer);
+      activeRun=undefined;
       busy = false;
       if (isCurrent()) render();
     }
@@ -444,20 +585,36 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     const remove=event.target.closest('[data-remove-requirement]');
     const reject=event.target.closest('[data-remove-rejection]');
     const edit=event.target.closest('[data-edit-requirement]');
+    const history=event.target.closest('[data-requirement-history]');
+    if(history){
+      const {requirementHistory:operation,historyField,historyRejection}=history.dataset;
+      return requirementAction({operation,...(historyField?{field:historyField}:{rejectionId:historyRejection}),expectedRevision:data.chat?.requirements?.revision});
+    }
     if(remove)requirementAction({field:remove.dataset.removeRequirement,remove:true});
     if(reject)requirementAction({removeRejection:reject.dataset.removeRejection});
-    if(edit){const f=get('#requirement-edit'),key=edit.dataset.editRequirement,c=data.chat.requirements.constraints[key];f.elements.field.value=key;f.elements.value.value=key==='budget'?c.value/100:String(c.value);f.elements.level.value=c.level==='soft'?'soft':'hard';f.elements.earliest.value=c.earliest??'';f.elements.latest.value=c.latest??'';f.querySelector('[data-time-range]').hidden=key!=='time';f.elements.value.focus();}
+    if(edit){const f=get('#requirement-edit'),key=edit.dataset.editRequirement,c=data.chat.requirements.constraints[key]??{value:data.chat.requirements.constraints.time?.[key==='deadline'?'latest':'earliest'],level:'hard'};f.elements.field.value=key;f.elements.value.value=key==='budget'?c.value/100:String(c.value);f.elements.level.value=c.level==='soft'?'soft':'hard';f.elements.earliest.value=c.earliest??'';f.elements.latest.value=c.latest??'';f.querySelector('[data-time-range]').hidden=key!=='time';f.querySelector('[data-exclusive]').hidden=key!=='deadline';f.elements.exclusive.checked=c.exclusive===true;f.elements.value.focus();}
   });
   get('#requirements-content').addEventListener('change',event=>{
-    if(event.target.name==='field')event.target.form.querySelector('[data-time-range]').hidden=event.target.value!=='time';
+    if(event.target.name!=='field')return;
+    const form=event.target.form,field=event.target.value;
+    form.querySelector('[data-time-range]').hidden=field!=='time';
+    form.querySelector('[data-exclusive]').hidden=field!=='deadline';
+    form.elements.exclusive.checked=data.chat?.requirements?.constraints?.[field]?.exclusive===true;
   });
   get('#requirements-content').addEventListener('submit',event=>{
     event.preventDefault();const f=event.target,field=f.elements.field.value,raw=f.elements.value.value.trim();
     const value=field==='budget'?Math.round(Number(raw)*100):field==='quantity'?Number(raw):field==='acceptAddons'?/^(true|yes|是|允许)$/i.test(raw):raw;
-    requirementAction({field,value,level:f.elements.level.value,...(field==='time'?{earliest:f.elements.earliest.value||undefined,latest:f.elements.latest.value||undefined}:{})});
+    requirementAction({field,value,level:f.elements.level.value,...(field==='time'?{earliest:f.elements.earliest.value||undefined,latest:f.elements.latest.value||undefined}:field==='deadline'?{exclusive:f.elements.exclusive.checked}:{})});
   });
   get('#plan-comparison').addEventListener('change',event=>{if(event.target.id==='plan-ranking')requirementAction({ranking:event.target.value});});
   get('#plan-comparison').addEventListener('click',event=>onCardClick(event));
+
+  get('#what-if-panel').addEventListener('click',event=>{
+    const target=event.target.closest('[data-what-if]'), chat=data.chat;
+    if(!target||chat?.whatIf?.status!=='pending')return;
+    send({type:'message',id:chat.id,revision:chat.revision,messageId:crypto.randomUUID(),
+      action:{op:target.dataset.whatIf,proposalId:chat.whatIf.id}});
+  });
 
   function askAgentWithPrompt(promptText) {
     if (busy) return;

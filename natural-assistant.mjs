@@ -1,7 +1,8 @@
 // Conversational group-order agent with layered guardrails, order optimization tools, and lifecycle hooks.
 // The server owns identity, prices, stock, seats, order state, and deterministic + zero-temp authorization checks.
 import {randomUUID} from 'node:crypto';
-import {ensureTask, updateTask, editTask, taskPrefs, assessOption, planTask, refreshTaskPlan} from './task-planner.mjs';
+import {ensureTask, updateTask, editTask, taskPrefs, assessOption, planTask, refreshTaskPlan, taskUndoView} from './task-planner.mjs';
+import {parseWhatIf, runWhatIf} from './what-if.mjs';
 import {checkoutDelivery, deliveryClassOf, pickupTimePattern, timeChoices} from './public/order-checkout.mjs';
 import {availableMerchants} from './board.mjs';
 import {inspect, quoteOptions} from './engine.mjs';
@@ -183,18 +184,20 @@ function modelQuote(option) {
     unit_price: rm(option.unitPrice),
     order_fee: rm(option.fee),
     your_pay: rm(option.pay),
-    solo_pay: rm(option.soloPay ?? option.pay),
-    saved_amount: rm(option.saving ?? 0),
+    solo_pay: option.soloFeasible===false || option.underMinimum ? null : rm(option.soloPay ?? option.pay),
+    group_pay: join ? rm(option.pay) : null,
+    saved_amount: join && option.soloFeasible!==false ? rm((option.soloPay??option.pay)-option.pay) : null,
     applied_offer: option.appliedOffer ?? null,
     opt_kind: option.optKind ?? null,
     opt_badge: option.optBadge ?? null,
     your_pay_meaning: join
-      ? '加入后你的预计实付（两人分摊后的确定金额）'
-      : '无人加入前的单人应付上限（已计入可用单点优惠），有伙伴加入后会进一步降低',
+      ? '当前加入报价，提交前仍须重新核验伙伴与价格'
+      : '按当前报价核算；尚无匹配伙伴，不能承诺成团或节省金额',
     ...(join
       ? {seats: '已有 1 人在等，加入后 2 人满员成团'}
       : {
           estimate_with_partner: option.estimate == null ? null : rm(option.estimate),
+          estimate_only: true,
           minimum_order: option.minimum ? rm(option.minimum) : null,
         }),
     over_budget: !!option.overBudget,
@@ -511,9 +514,13 @@ export function naturalView(state, user, draft) {
           dorm:status.dorm, deliveryClass:status.deliveryClass,
         } : null,
     preferences: draft.prefs ?? {},
-    requirements: draft.task ? {revision:draft.task.revision,constraints:draft.task.constraints,rejections:draft.task.rejections,ranking:draft.task.ranking} : null,
+    requirements: draft.task ? {revision:draft.task.revision,constraints:draft.task.constraints,rejections:draft.task.rejections,ranking:draft.task.ranking,undo:taskUndoView(draft.task),clarifications:draft.task.clarifications??{}} : null,
     comparison: draft.plan ? {cards:draft.plan.selected.map(publicCard),conflicts:draft.plan.conflicts,question:draft.plan.question,search:draft.plan.search} : null,
     replan: draft.replan,
+    execution: {active:false,events:draft.execution??[]},
+    whatIf: draft.whatIf?.expiresAt>Date.now() && draft.whatIf.baseRevision===draft.task?.revision ? {
+      ...draft.whatIf.preview,id:draft.whatIf.id,status:'pending',expiresAt:draft.whatIf.expiresAt,
+    } : null,
     modelStatus: draft.modelStatus,
     modelNote: draft.modelNote,
     retryText: draft.modelStatus === 'fallback' ? draft.lastUserText : undefined,
@@ -1311,6 +1318,7 @@ export async function runNaturalTurn({
   promptConfig,
   language,
   requireCheckout = false,
+  progress,
   hooks: customHooks,
   read,
   write,
@@ -1325,13 +1333,85 @@ export async function runNaturalTurn({
     (value.match(/\b[a-z]{2,}\b/gi)?.length ?? 0) < 3;
   const hooks = {...createDefaultAgentHooks(), ...customHooks};
 
+  const onProgress=(...args)=>progress?.record(...args);
+  const saveExecution=draft=>{draft.execution=progress?.events()??[];};
+  const safeText=redactText(text);
+  const whatIfAction=action?.op==='what_if_accept'||action?.op==='what_if_decline';
+  const scenarioInput = !action ? parseWhatIf(safeText) : null;
+  const isHypothetical = !action && (scenarioInput || /(?:\bwhat\s+if\b|\b(?:would|could)\s+(?:adding|waiting|switching|increasing)\b|如果|假如|假设|要是|会不会更便宜)/i.test(safeText));
+  // A hypothetical has no access to order tools, their pending quote, or the normal mutation path.
+  if(whatIfAction || isHypothetical) {
+    if(!alive())throw Object.assign(Error('请先登录。'),{status:401});
+    const stale=()=>Object.assign(Error('试算已过期或条件有变，请重新试算 / Preview changed or expired; try again'),{status:409});
+    onProgress('understanding','started');
+    return write(next=>{
+      const {draft}=ensureDraft(next,user), task=ensureTask(draft);
+      const old=draft.whatIf;
+      const now=Date.now();
+      const messages={
+        review:say('已用当前目录、价格和匹配记录试算。你的要求和订单都没有变化。要应用这项调整吗？','I recalculated using current catalog prices and matches. Your requirements and orders have not changed. Apply this change?'),
+        clarify:say('还不能完成这项试算。你想试算增加多少预算、再等多久、换店还是加一项小食？','I need a supported change before I can compare. How much more budget or time, another store, or a snack?'),
+        declined:say('已弃用此次试算，继续保留原要求。要看当前方案吗？','I discarded the preview and kept your original requirements. See the current options?'),
+        accepted:say('已应用你批准的要求调整；没有下单。要查看更新后的方案吗？','I applied the requirement change you approved, without placing an order. Review the updated options?'),
+        noResult:say('已试算，但没有查到符合修改后条件的方案。你的要求和订单都没有变化。要试试其他调整吗？','I ran the preview, but found no option that fits the proposed change. Your requirements and orders have not changed. Try a different change?'),
+      };
+      let kind;
+      if(whatIfAction) {
+        if(!old || old.expiresAt<=now || old.baseRevision!==task.revision || action.proposalId!==old.id)throw stale();
+        onProgress('understanding','done');
+        if(action.op==='what_if_accept') {
+          let current;
+          try {current=runWhatIf(next,user,task,old.preview.scenario,{onProgress});}
+          catch(error) {if(error instanceof RangeError)throw stale();throw error;}
+          if(!current.after || JSON.stringify(current)!==JSON.stringify(old.preview))throw stale();
+          for(const edit of current.proposedChanges)editTask(task,edit);
+          draft.prefs=taskPrefs(task);
+          refreshTaskPlan(next,user,draft,{onProgress});
+          kind='accepted';
+        } else kind='declined';
+        delete draft.whatIf;
+      } else {
+        const scenario=scenarioInput;
+        onProgress('understanding','done');
+        delete draft.whatIf;
+        kind='clarify';
+        if(scenario) {
+          let preview;
+          try {preview=runWhatIf(next,user,task,scenario,{onProgress});}
+          catch(error) {if(!(error instanceof RangeError))throw error;}
+          if(preview) {
+            draft.whatIf={id:randomUUID(),expiresAt:now+120_000,baseRevision:task.revision,preview};
+            kind=preview.after?'review':'noResult';
+            if(preview.after)onProgress('waiting_for_approval','waiting');
+          }
+        }
+      }
+      draft.history=[...draft.history,{role:'user',text:safeText,at:now},
+        {role:'assistant',text:messages[kind],cards:[],at:now}].slice(-40);
+      draft.messageIds=[...draft.messageIds,messageId].slice(-128);
+      draft.lastUserText=safeText;
+      draft.modelStatus='button';
+      delete draft.modelNote;
+      saveExecution(draft);
+      draft.revision++;
+      return {commit:true,result:{messageId,status:'scenario',reply:messages[kind]}};
+    });
+  }
+
   // 1. Ensure conversation is in natural v2 format.
+  onProgress('understanding','started');
   write(next => {
     const {draft} = ensureDraft(next, user);
     const previousPending=draft.pending;
     const task=ensureTask(draft);
     if(draft.plan)draft.plan.question=null;
-    if(!action)updateTask(task,redactText(text),localChanges(text,taskPrefs(task),next),next);
+    if(!action){
+      const selected=previousPending?.kind==='option' ? draft.known?.[previousPending.ref] : null;
+      const focusedAddon=selected?.taskRevision===task.revision && selected?.addons?.length===1 &&
+        revalidate(next,user,selected).status==='available' ?
+        {mode:selected.mode,merchant:selected.merchant,item:selected.addons[0].item} : null;
+      updateTask(task,safeText,localChanges(text,taskPrefs(task),next),next,{focusedAddon});
+    }
     if(action?.op==='requirements') {
       try {editTask(task,action.edit);}
       catch {throw Object.assign(Error('请填写有效的要求 / Enter a valid requirement'),{status:400});}
@@ -1339,7 +1419,7 @@ export async function runNaturalTurn({
     if(action?.op==='new-task') {
       if(!['none','gone','complete','host_left'].includes(orderStatus(next,user.id,draft.orderId).state))
         throw Object.assign(Error('请先处理当前等待中的订单 / Resolve the waiting order first'),{status:409});
-      delete draft.task; delete draft.plan; delete draft.replan; delete draft.orderId;
+      delete draft.task; delete draft.plan; delete draft.replan; delete draft.orderId; delete draft.whatIf;
       draft.prefs={};draft.known={};draft.presented=[];draft.pending=null;
       ensureTask(draft);
     }
@@ -1363,11 +1443,12 @@ export async function runNaturalTurn({
         throw Object.assign(Error('方案已更新，请重新查看 / Option changed; review again'),{status:409});
       for(const change of snap.changes.filter(c=>!c.allowed)) {
         if(change.field==='time')editTask(task,{field:'time',value:snap.time,level:'hard'});
-        else editTask(task,change.to===null?{field:change.field,remove:true}:{field:change.field,value:change.to,level:'hard'});
+        else editTask(task,change.to===null?{field:change.field,remove:true}:{field:change.field,value:change.to,level:task.constraints[change.field]?.level??'hard'});
       }
     }
     draft.prefs=taskPrefs(draft.task);
-    refreshTaskPlan(next,user,draft);
+    onProgress('understanding','done');
+    refreshTaskPlan(next,user,draft,{onProgress});
     if(action?.op==='start' && action.checkout?.time && previousPending?.ref===action.ref)
       draft.pending=previousPending;
     return {commit:true};
@@ -1967,7 +2048,7 @@ export async function runNaturalTurn({
 
   function fallbackReply(kind) {
     const state=read(), draft=state.assistant[user.id];
-    const plan=draft.plan??planTask(state,user,start.task);
+    const plan=draft.plan??planTask(state,user,start.task,{onProgress});
     for(const option of plan.selected)turn.known[option.ref]=option;
     recordStep('search_options(local)',{}, {options:plan.selected.map(modelQuote),conflicts:plan.conflicts,search:plan.search});
     const lead=say('已按当前要求完成离线查询。','I checked using the offline search. ');
@@ -1980,7 +2061,20 @@ export async function runNaturalTurn({
     if(!best)message+=say('当前未找到符合要求的方案：'+evidence+'。', 'No matching option found: '+evidence+'. ');
     else if(best.matchStatus==='approval_required')message+=say('当前方案需要先批准条件调整，尚未修改你的要求。','The available alternative requires your approval to change a requirement. ');
     else message+=say('主推'+best.store+'的'+best.product+' × '+best.quantity+'，'+best.time+'，应付 '+rm(best.pay)+'。'+(best.type==='join'?'已有可加入订单。':'需要等待伙伴；不保证成团。'), 'Top option: '+best.product+' × '+best.quantity+' from '+best.store+', '+best.time+', '+rm(best.pay)+'. '+(best.type==='join'?'An existing group is available. ':'This needs a partner; a match is not guaranteed. '));
-    if(plan.question)message+=say('「'+plan.question.value+'」是必须满足，还是可以调整？','Is “'+plan.question.value+'” required, or may it change?');
+    const reason=start.task.clarifications && Object.values(start.task.clarifications)[0];
+    const clarify={
+      ambiguous_daypart:['是上午还是下午？','Do you mean a.m. or p.m.?'],
+      missing_anchor:['你希望几点取餐？','What time should I start from?'],
+      unknown_product:['你要保留哪款商品？','Which product should I keep?'],
+      unknown_rejected_item:['你想排除哪一款商品？','Which specific item would you like to exclude?'],
+      invalid_window:['最早和最晚的取餐时间分别是什么？','What are your earliest and latest pickup times?'],
+      crosses_midnight:['会跨到下一天。你想最晚几点取餐？','That crosses midnight. What is your latest pickup time?'],
+      would_relax_pickup:['这会放宽取餐要求。要先试算吗？','That would relax your pickup requirement. Would you like a what-if preview?'],
+      would_relax_deadline:['这会延长原期限。要先试算吗？','That would extend your deadline. Would you like a what-if preview?'],
+      would_relax_addons:['这会改变你的加购限制。要先试算吗？','That would change your add-on restriction. Would you like a what-if preview?'],
+    };
+    if(Object.hasOwn(clarify,reason))message+=say(...clarify[reason]);
+    else if(plan.question)message+=say('「'+plan.question.value+'」是必须满足，还是可以调整？','Is “'+plan.question.value+'” required, or may it change?');
     else if(!turn.prefs.product)message+=say('你想要什么商品？','What item would you like?');
     else if(!turn.prefs.time)message+=say('最晚几点取餐？','What is your latest pickup time?');
     else message+=best?.matchStatus==='approval_required'?say('愿意批准卡片列出的调整吗？','Would you approve the changes listed on the card?'):say('要核对方案，还是修改一项要求？','Would you like to review an option or edit one requirement?');
@@ -2062,6 +2156,9 @@ export async function runNaturalTurn({
     draft.presented = presented;
     draft.prefs = taskPrefs(draft.task);
     draft.pending = pending;
+    if(pending || (draft.plan?.selected.length && draft.plan.selected.every(option=>option.matchStatus==='approval_required')))
+      onProgress('waiting_for_approval','waiting');
+    saveExecution(draft);
     draft.history = [
       ...draft.history,
       {role: 'user', text: redactText(text), at: Date.now()},

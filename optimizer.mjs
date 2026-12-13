@@ -210,7 +210,7 @@ export function makeOption(mode, shop, item, order, peer, group, meta = {}) {
   const key = digest([
     mode, shop.id, item.id, item.price, cleanOrder.date, cleanOrder.earliest, cleanOrder.qty,
     orderAddons, shop.point, deliveryClassOf(shop), peer?.dorm, minimum, shop.fee, pay,
-    group?.choices?.[0]?.id, group?.total, peer?.id,
+    group?.choices?.[0]?.id, group?.total, peer?.id, soloTotal, soloQuote.minimumShortfall, soloOption.id,
   ]);
 
   return {
@@ -227,6 +227,7 @@ export function makeOption(mode, shop, item, order, peer, group, meta = {}) {
     point: shop.point,
     pay,
     soloPay,
+    soloFeasible: soloQuote.minimumShortfall === 0,
     saving,
     appliedOffer,
     optKind,
@@ -281,6 +282,7 @@ export function publicCard(option) {
     retained: option.retained,
     changes: option.changes,
     invalid: option.invalid,
+    ...(option.decision ? {decision: option.decision} : {}),
   };
 }
 
@@ -352,6 +354,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 
     for (const shop of availableMerchants(board)) {
       if (!merchantMatches(shop, prefs.merchant)) continue;
       const times = availableSlots(shop, board.now);
+      budget?.stage?.('finding_partners');
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
         peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
@@ -365,6 +368,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 
           if (searchStopped(budget,deadline)) break search;
           const order = makeOrder(user, prefs, shop, item, time, board);
           if (prefs.addons?.length && !(order.addons?.length)) continue;
+          budget?.stage?.('calculating_prices');
           if (typeof inspect(order, shop, board.now) === 'string') continue;
           const rightTime = !prefs.time || prefs.time === time;
           if (!joinOnly && (prefs.product || prefs.merchant) && prefs.time) {

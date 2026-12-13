@@ -1071,3 +1071,32 @@ test('checkout starts only after review, re-quotes a changed time, checks dorms,
   assert.equal(completed.matches[0].runnerAssignment,'volunteer');
   assert.equal(completed.matches[0].dorm,'D6');
 });
+
+test('decision progress is account scoped; preview survives a read and cannot write an order',async t=>{
+  const app=await installation(t);
+  const a=app.client(), b=app.client(), anonymous=app.client();
+  await a('/api/register',{name:'DecisionA',password:'isolated-test-password',whatsapp:'+12025550161'},201);
+  await b('/api/register',{name:'DecisionB',password:'isolated-test-password',whatsapp:'+12025550162'},201);
+  const id=randomUUID(), scope='/api/assistant/progress?id='+id;
+  await anonymous(scope,undefined,401);
+  const start=await a('/api/assistant',{type:'message',messageId:id,language:'en',
+    text:'1份 Lunch Set from Demo Café, budget RM25, preferred pickup 12:30'});
+  const receipt=await a(scope);
+  assert.equal(receipt.active,false);
+  assert.ok(receipt.events.some(e=>e.stage==='understanding'&&e.status==='done'));
+  assert.ok(receipt.events.some(e=>e.stage==='comparing_alternatives'&&e.status==='done'));
+  assert.deepEqual(receipt.events,start.chat.execution.events);
+  assert.deepEqual(await b(scope),{active:false,events:[]});
+  const preview=await a('/api/assistant',{type:'message',id:start.chat.id,revision:start.chat.revision,
+    messageId:randomUUID(),text:'What if I increase my budget by RM2?',language:'en'});
+  assert.deepEqual(preview.chat.requirements,start.chat.requirements);
+  assert.ok(preview.chat.whatIf.after);
+  const reloaded=await a('/api/assistant');
+  assert.equal(reloaded.chat.whatIf.id,preview.chat.whatIf.id);
+  const decline=await a('/api/assistant',{type:'message',id:reloaded.chat.id,revision:reloaded.chat.revision,
+    messageId:randomUUID(),action:{op:'what_if_decline',proposalId:reloaded.chat.whatIf.id},language:'en'});
+  assert.equal(decline.chat.whatIf,null);
+  assert.deepEqual(decline.chat.requirements,start.chat.requirements);
+  assert.equal((await a('/api/my-board')).requests.length,0);
+  assert.equal((await b('/api/my-board')).requests.length,0);
+});
