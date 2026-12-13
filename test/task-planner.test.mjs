@@ -56,7 +56,7 @@ const say=(h,text,extra={})=>runNaturalTurn({user,text,messageId:randomUUID(),re
 
 test('continuous real-state changes: refusal, deadline, partner withdrawal, substitute stock, retry, refresh',async()=>{
  const h=harness();
- memberAction(h.state.members,{id:'peer',name:'Synthetic peer'}, {type:'save',request:{merchant:'evening-tea',item:'milk-tea',qty:3,earliest:'18:30',latest:'18:30',point:'暮色茶铺取货柜台',manualMatch:true}}, {assistant:true,newId:'task-peer'});
+ memberAction(h.state.members,{id:'peer',name:'Synthetic peer'}, {type:'save',request:{merchant:'evening-tea',item:'milk-tea',qty:3,earliest:'18:30',latest:'18:30',point:'暮色茶铺取货柜台',manualMatch:true,dorm:'LY1',willPickup:false}}, {assistant:true,newId:'task-peer'});
  await say(h,'暮色茶铺 1杯经典奶茶，预算最多12，最好18:30，可以晚十分钟');
  const first=h.state.assistant[user.id].plan.candidates.find(o=>o.type==='join');assert.ok(first);
  await say(h,'这次不加购，因为不饿');
@@ -97,7 +97,7 @@ test('ranking changes real candidate selection and all money agrees with pricing
  const s=state(), task=ensureTask({prefs:{}});
  const shop=s.members.demo.directories.demo.find(s=>s.id==='evening-tea');
  shop.pickupSlots=['18:30','18:45'];
- memberAction(s.members,{id:'peer',name:'Peer'},{type:'save',request:{merchant:shop.id,item:'milk-tea',qty:3,earliest:'18:45',latest:'18:45',point:shop.point,manualMatch:true}},{assistant:true,newId:'later'});
+ memberAction(s.members,{id:'peer',name:'Peer'},{type:'save',request:{merchant:shop.id,item:'milk-tea',qty:3,earliest:'18:45',latest:'18:45',point:shop.point,manualMatch:true,dorm:'LY1',willPickup:false}},{assistant:true,newId:'later'});
  updateTask(task,'最好18:30，可以晚十五分钟，最多12，不加购',{merchant:shop.name,product:'经典奶茶',time:'18:30',budget:1200,quantity:1},s);
  const preserve=planTask(s,user,task);assert.equal(preserve.selected[0].time,'18:30');
  editTask(task,{ranking:'fast'});const fast=planTask(s,user,task);assert.equal(fast.selected[0].type,'join');assert.equal(fast.selected[0].time,'18:45');

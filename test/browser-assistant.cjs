@@ -201,18 +201,27 @@ async function run() {
     }
 
     async function clickCardAction(page, selector) {
+      if(!/data-card-op="(?:start|join|confirm)"/.test(selector)) {
+        const response=page.waitForResponse(r=>r.url()===url+'/api/assistant' && r.request().method()==='POST');
+        await page.locator(selector).click();
+        const result=await response;
+        assert.equal(result.status(),200);
+        return result.json();
+      }
+      await page.locator(selector).click();
+      const dialog = page.locator('#checkout-dialog');
+      await dialog.waitFor();
+      const time = dialog.locator('[name=time]');
+      const quotedTime = await time.locator('option').nth(1).getAttribute('value');
+      await time.selectOption(quotedTime);
+      const dorm = dialog.locator('[name=dorm]');
+      if (await dorm.count()) await dorm.selectOption('LY1');
+      const willingness = dialog.locator('[name=willPickup]');
+      if (await willingness.count()) await willingness.selectOption('no');
       const waitResp = page.waitForResponse(
         r => r.url() === url + '/api/assistant' && r.request().method() === 'POST',
       );
-      await page.locator(selector).click();
-      if(/data-card-op="(?:start|join|confirm)"/.test(selector)) {
-        const checkout=page.locator('#checkout-dialog');
-        await checkout.waitFor({state:'visible'});
-        const time=await checkout.locator('[name="time"] option').nth(1).getAttribute('value');
-        await checkout.locator('[name="time"]').selectOption(time);
-        await checkout.locator('[name="meeting"]').selectOption('merchant');
-        await checkout.locator('[data-checkout-submit]').click();
-      }
+      await dialog.locator('[data-checkout-submit]').click();
       const resp = await waitResp;
       assert.equal(resp.status(), 200);
       return resp.json();

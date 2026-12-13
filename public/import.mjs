@@ -1,4 +1,5 @@
 import {sessionFetch} from './session.mjs';
+import {deliveryClassOf} from './order-checkout.mjs';
 
 const rm = sen => 'RM' + (sen / 100).toFixed(2);
 const el = (tag, text) => {
@@ -115,6 +116,20 @@ export function renderImport(container, state, act, i18n) {
     result.replaceChildren(el('h4', t('readyConfirmation')));
     entry(result, m.name + ' · ' + t(m.demo ? 'demoMerchant' : 'publicMerchant'), '$.name · $.demo');
     entry(result, t('counterPickup',{point:m.point}), '$.point');
+    const delivery = el('label',t('deliveryClass'));
+    const deliverySelect = el('select');
+    for (const level of [1,2]) {
+      const option = el('option',t(level===1 ? 'dormDelivery' : 'gateDelivery'));
+      option.value = level;
+      deliverySelect.append(option);
+    }
+    deliverySelect.value = deliveryClassOf(m);
+    deliverySelect.onchange = () => {
+      setSource(pretty({...m,deliveryClass:Number(deliverySelect.value)}),generatedDraft);
+      preview();
+    };
+    delivery.append(deliverySelect);
+    result.append(delivery);
     entry(result, t('merchantHours',{open:m.open,close:m.close,cutoff:m.cutoff,prep:m.prep}), '$.open · $.close · $.cutoff · $.prep');
     entry(result, t('feePerOrder') + ' ' + rm(m.fee), '$.fee');
     if (m.minimumSubtotal != null) entry(result, t('minimumSubtotal',{amount:rm(m.minimumSubtotal)}), '$.minimumSubtotal');
@@ -214,7 +229,7 @@ export function renderImport(container, state, act, i18n) {
       edit.type = 'button';
       edit.setAttribute('aria-label', t('reviewTermsFor',{name:m.name}));
       edit.onclick = () => { setSource(pretty(m)); preview(); };
-      row.append(el('span', m.name + ' · ' + m.point), edit);
+      row.append(el('span', m.name + ' · ' + t(deliveryClassOf(m)===1 ? 'dormDelivery' : 'gateDelivery')), edit);
       directory.append(row);
     }
   }

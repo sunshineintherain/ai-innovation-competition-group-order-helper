@@ -48,7 +48,7 @@ export function memberPickup(board, user, input, {parsing = false} = {}) {
   return {source, target, date};
 }
 
-export function memberAction(board, user, action, {assistant = false, newId} = {}) {
+export function memberAction(board, user, action, {assistant = false, newId, requireDelivery = false} = {}) {
   if (action?.type === 'save') {
     const input = action.request;
     if (!input || typeof input !== 'object') throw Error('请填写拼单请求。');
@@ -56,11 +56,8 @@ export function memberAction(board, user, action, {assistant = false, newId} = {
     const id = source ? input.id : newId ?? randomUUID();
     if (!assistant && source?.requests.find(r=>r.id===id)?.assistant)
       throw Error('请在 AI 拼单助手中修改这条请求。');
-    transact(target, {type: 'save', request: {...input, id, date, assistant}}, user);
+    transact(target, {type: 'save', request: {...input, id, date, assistant}, requireDelivery}, user);
     if (source && source !== target) transact(source, {type: 'withdraw', id});
-  } else if (action?.type === 'pickup-volunteer') {
-    const source = ownRequest(board, user, action.id);
-    transact(source, {type: 'volunteer', id: action.id});
   } else if (action?.type === 'withdraw' || action?.type === 'confirm') {
     const source = ownRequest(board, user, action.id);
     transact(source, action);

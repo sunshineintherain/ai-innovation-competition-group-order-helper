@@ -98,11 +98,11 @@ results.push(await runScenario('3. 跨时段与跨餐馆智能寻拼召回', asy
   // Seed peer C waiting at 18:30 in evening-tea (3 cups = RM18) and peer B in courtyard-tea at 18:30
   memberAction(state.members, userC, {
     type: 'save',
-    request: { merchant: 'evening-tea', item: 'milk-tea', qty: 3, point: '暮色茶铺取货柜台', earliest: '18:30', latest: '18:30', manualMatch: true },
+    request: { merchant: 'evening-tea', item: 'milk-tea', qty: 3, point: '暮色茶铺取货柜台', earliest: '18:30', latest: '18:30', manualMatch: true, dorm: 'LY1', willPickup: false },
   }, { assistant: true, newId: 'peer-evening' });
   memberAction(state.members, userB, {
     type: 'save',
-    request: { merchant: 'courtyard-tea', item: 'milk-tea', qty: 1, point: '庭院茶屋取货柜台', earliest: '18:30', latest: '18:30', manualMatch: true },
+    request: { merchant: 'courtyard-tea', item: 'milk-tea', qty: 1, point: '庭院茶屋取货柜台', earliest: '18:30', latest: '18:30', manualMatch: true, dorm: 'LY1' },
   }, { assistant: true, newId: 'peer-courtyard' });
 
   let toolResult = null;

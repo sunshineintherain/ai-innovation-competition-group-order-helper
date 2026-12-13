@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {deliveryClassOf, isDorm} from './public/order-checkout.mjs';
 import {availableMerchants} from './board.mjs';
 import {evaluate, hasStock, inspect, quoteOptions} from './engine.mjs';
 
@@ -138,6 +139,7 @@ export function makeOrder(user, prefs = {}, shop, item, time, board, explicitAdd
     item: item.id,
     qty,
     point: shop.point,
+    ...(prefs.dorm ? {dorm: prefs.dorm} : {}),
     date: board.now.slice(0, 10),
     earliest: time,
     latest: time,
@@ -207,7 +209,7 @@ export function makeOption(mode, shop, item, order, peer, group, meta = {}) {
 
   const key = digest([
     mode, shop.id, item.id, item.price, cleanOrder.date, cleanOrder.earliest, cleanOrder.qty,
-    orderAddons, shop.point, minimum, shop.fee, pay,
+    orderAddons, shop.point, deliveryClassOf(shop), peer?.dorm, minimum, shop.fee, pay,
     group?.choices?.[0]?.id, group?.total, peer?.id,
   ]);
 
@@ -232,12 +234,14 @@ export function makeOption(mode, shop, item, order, peer, group, meta = {}) {
     unitPrice: item.price,
     fee: shop.fee,
     estimate,
+    deliveryClass: deliveryClassOf(shop),
     minimum,
     underMinimum,
     quantity: cleanOrder.qty,
     reason,
     order: {...cleanOrder, ...(peer ? {targetPeer: peer.id} : {})},
     target: peer?.id,
+    peerDorm: peer?.dorm,
     partner: peer?.alias,
     bill: group?.choices?.[0]?.id,
     overBudget: cleanOrder.budgetTotal != null && pay > cleanOrder.budgetTotal,
@@ -259,6 +263,7 @@ export function publicCard(option) {
     addons: option.addons ?? [],
     time,
     point,
+    deliveryClass: option.deliveryClass,
     pay,
     soloPay: option.soloPay ?? option.pay,
     saving: option.saving ?? 0,
@@ -277,6 +282,11 @@ export function publicCard(option) {
     changes: option.changes,
     invalid: option.invalid,
   };
+}
+
+function forPeer(order, peer) {
+  // A provisional quote may use the host's dorm. Checkout verifies the member's own selection.
+  return {...order, dorm: order.dorm ?? peer.dorm, targetPeer: peer.id};
 }
 
 export function revalidate(state, user, snap) {
@@ -320,10 +330,11 @@ export function revalidate(state, user, snap) {
   if (!peer || peer.date !== board.now.slice(0, 10)) {
     return {status: 'withdrawn', why: '发起人已撤回这单'};
   }
+  if (!isDorm(peer.dorm)) return {status: 'unavailable', why: '这条旧请求尚未填写宿舍楼'};
   if (board.groups.some(group => group.ids.includes(peer.id))) {
     return {status: 'full', why: '这单已经有人先加入，名额满了'};
   }
-  const request = {...order, targetPeer: peer.id};
+  const request = forPeer(order, peer);
   const group = evaluate({merchants: [shop], requests: [request, peer], now: board.now}).groups[0];
   if (!group?.ids.includes(peer.id)) {
     return {status: 'unavailable', why: '当前条件下无法加入'};
@@ -343,7 +354,8 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 
       const times = availableSlots(shop, board.now);
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer);
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
+        (!prefs.dorm || peer.dorm === prefs.dorm));
       const fittingItems = shop.items.filter(item => itemFits(item, prefs));
       for (const item of fittingItems) {
         const namedItem = prefs.product &&
@@ -372,10 +384,10 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 
             if (!namedItem && !prefs.sugar && !order.addons?.length && peer.item !== item.id) {
               const sameOrder = makeOrder(user, prefs, shop, shop.items.find(i => i.id === peer.item) ?? item, time, board);
               const sameGroup = typeof inspect(sameOrder, shop, board.now) !== 'string' &&
-                evaluate({merchants: [shop], requests: [{...sameOrder, targetPeer: peer.id}, peer], now: board.now}).groups[0];
+                evaluate({merchants: [shop], requests: [forPeer(sameOrder, peer), peer], now: board.now}).groups[0];
               if (sameGroup) continue;
             }
-            const request = {...order, targetPeer: peer.id};
+            const request = forPeer(order, peer);
             const group = evaluate({merchants: [shop], requests: [request, peer], now: board.now}).groups[0];
             if (!group?.ids.includes(peer.id)) continue;
             const option = makeOption(mode, shop, item, order, peer, group, {
@@ -490,7 +502,8 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
       if (!slots.length) continue;
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer);
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
+        (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
       if (!peers.length) continue;
 
       const candidateItems = sameStore && sourceItem && !prefs.product
@@ -515,7 +528,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
           if (typeof inspect(order, shop, board.now) === 'string') continue;
           for (const peer of peers) {
             if (peer.earliest > slot || peer.latest < slot) continue;
-            const request = {...order, targetPeer: peer.id};
+            const request = forPeer(order, peer);
             const group = evaluate({merchants: [shop], requests: [request, peer], now: board.now}).groups[0];
             if (!group?.ids.includes(peer.id)) continue;
             const diff = minutes(slot) - minutes(requestedTime);
@@ -643,7 +656,8 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
 
       const peers = board.requests.filter(peer =>
         peer.merchant === shop.id && peer.owner !== user.id &&
-        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer);
+        peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
+        (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
 
       for (const item of shop.items) {
         const matchKind = classifyProductMatch(originalItem, prefs.product, item, {...prefs, quantity: qty});
@@ -659,7 +673,7 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
 
           for (const peer of peers) {
             if (peer.earliest > slot || peer.latest < slot) continue;
-            const request = {...order, targetPeer: peer.id};
+            const request = forPeer(order, peer);
             const group = evaluate({merchants: [shop], requests: [request, peer], now: board.now}).groups[0];
             if (!group?.ids.includes(peer.id)) continue;
             const baseline = originalEstimatedSen ?? (item.price * qty + shop.fee);
@@ -839,7 +853,8 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
     const unavailable = new Set(board.groups.flatMap(g => g.ids));
     const peers = board.requests.filter(peer =>
       peer.merchant === shop.id && peer.owner !== user.id &&
-      peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer);
+      peer.date === board.now.slice(0, 10) && !unavailable.has(peer.id) && !peer.targetPeer && isDorm(peer.dorm) &&
+        (!(baseOrder?.dorm ?? prefs.dorm) || peer.dorm === (baseOrder?.dorm ?? prefs.dorm)));
     const baskets = candidateAddonBaskets(shop, baseItem.id);
 
     // Scenario A: Pair with waiting peer to unlock minimumSubtotal or group offer threshold
@@ -856,7 +871,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
         if (!hasStock(shop, [...baseLine.goods, ...peerLine.goods])) continue;
 
         const beforePairPricing = quoteOptions(shop, [baseLine, peerLine], board.now);
-        const beforeGroup = evaluate({merchants: [shop], requests: [{...baseReq, targetPeer: peer.id}, peer], now: board.now}).groups[0];
+        const beforeGroup = evaluate({merchants: [shop], requests: [forPeer(baseReq, peer), peer], now: board.now}).groups[0];
         const hasMinGap = beforePairPricing.minimumShortfall > 0;
         const hasOfferGap = Number.isFinite(beforePairPricing.shortfall);
         if (!hasMinGap && !hasOfferGap) continue;
@@ -879,7 +894,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
           if (!hasStock(shop, [...nextLine.goods, ...peerLine.goods])) continue;
 
           const afterPairPricing = quoteOptions(shop, [nextLine, peerLine], board.now);
-          const afterGroup = evaluate({merchants: [shop], requests: [{...nextOrder, targetPeer: peer.id}, peer], now: board.now}).groups[0];
+          const afterGroup = evaluate({merchants: [shop], requests: [forPeer(nextOrder, peer), peer], now: board.now}).groups[0];
           if (!afterGroup?.ids.includes(peer.id)) continue;
 
           const afterDiscountVal = (nextLine.amount + peerLine.amount + shop.fee) - afterPairPricing.options[0].total;

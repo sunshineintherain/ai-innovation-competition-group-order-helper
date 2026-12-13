@@ -1,19 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {seed} from '../board.mjs';
-import {evaluate} from '../engine.mjs';
+import {validateCatalog} from '../catalog.mjs';
 import {initialBoard, memberAction, syncMemberCatalog} from '../member-board.mjs';
-import {runNaturalTurn, syncNatural, orderStatus, ensureDraft} from '../natural-assistant.mjs';
-import {resolveChatPrompt, initialAgent} from '../agent.mjs';
+import {deliveryFields} from '../public/order-checkout.mjs';
+import {listOptions, revalidate} from '../optimizer.mjs';
+import {matches, waitingEntries} from '../assistant.mjs';
 
-const userA = {id: 'u-alice', name: '阿狸', role: 'user', whatsappBound: true};
-const userB = {id: 'u-bob', name: '大熊', role: 'user', whatsappBound: true};
+const userA = {id: 'u-alice', name: '阿狸'};
+const userB = {id: 'u-bob', name: '大熊'};
 
 const merchant = {
   id: 'pickup-tea',
   name: '取餐测试茶铺',
   demo: true,
+  deliveryClass: 2,
   point: '取餐测试茶铺柜台',
   open: '12:00',
   close: '20:00',
@@ -33,274 +34,107 @@ const requestBase = {
   latest: '18:30',
 };
 
-const engineNow = '2026-12-01T12:00';
-
-function createHarness() {
-  const legacy = seed();
-  let state = {
-    legacy,
-    accounts: [],
-    members: initialBoard(legacy),
-    agent: initialAgent(),
-    assistant: {},
-  };
-  return {
-    get state() {
-      return state;
-    },
-    read: () => state,
-    write: fn => {
-      const next = structuredClone(state);
-      const out = fn(next) ?? {};
-      if (out.commit) {
-        syncNatural(next);
-        state = next;
-      }
-      return out.result;
-    },
-  };
+function setup(deliveryClass=2) {
+  const board=initialBoard(seed());
+  syncMemberCatalog(board,{...merchant,deliveryClass});
+  const act=(user,action)=>memberAction(board,user,action,{requireDelivery:true});
+  const save=(user,fields={})=>act(user,{type:'save',request:{...requestBase,dorm:'LY1',willPickup:false,...fields}});
+  function settle(a,b) {
+    const key=b.groups[0].key;
+    act(userA,{type:'confirm',key,id:a.requests[0].id});
+    return act(userB,{type:'confirm',key,id:b.requests[0].id}).groups[0];
+  }
+  return {save,settle,act};
 }
 
-test('1. 引擎：主动认领只派活不补贴；平台补贴只在「本来没人愿意」时生效', () => {
-  const plain = evaluate({
-    merchants: [merchant],
-    requests: [
-      {...requestBase, id: 'r1', owner: 'u1', alias: '阿狸', date: '2026-12-01'},
-      {...requestBase, id: 'r2', owner: 'u2', alias: '大熊', date: '2026-12-01'},
-    ],
-    now: engineNow,
-  });
-  assert.equal(plain.groups.length, 1);
-  assert.equal(plain.groups[0].total, 1600);
-  assert.equal(plain.groups[0].runner, undefined);
-  assert.deepEqual(plain.groups[0].rows.map(row => row.pay), [800, 800]);
-
-  // 主动认领：记下取餐人，配送费照旧大家一起分
-  const proactive = evaluate({
-    merchants: [merchant],
-    requests: [
-      {...requestBase, id: 'r1', owner: 'u1', alias: '阿狸', date: '2026-12-01', willPickup: true},
-      {...requestBase, id: 'r2', owner: 'u2', alias: '大熊', date: '2026-12-01'},
-    ],
-    now: engineNow,
-  });
-  assert.equal(proactive.groups[0].runner, 'r1');
-  assert.equal(proactive.groups[0].feeSubsidy, undefined);
-  assert.deepEqual(proactive.groups[0].rows.map(row => row.pay), [800, 800]);
-  assert.equal(proactive.groups[0].total, 1600);
-
-  // 平台补贴请人：取餐人这一单不分摊配送费，其他人金额不变
-  const incentivized = evaluate({
-    merchants: [merchant],
-    requests: [
-      {...requestBase, id: 'r1', owner: 'u1', alias: '阿狸', date: '2026-12-01', willPickup: true, pickupIncentive: true},
-      {...requestBase, id: 'r2', owner: 'u2', alias: '大熊', date: '2026-12-01'},
-    ],
-    now: engineNow,
-  });
-  const group = incentivized.groups[0];
-  assert.equal(group.runner, 'r1');
-  assert.equal(group.feeSubsidy, 150);
-  assert.equal(group.rows.find(row => row.id === 'r1').pay, 650);
-  assert.equal(group.rows.find(row => row.id === 'r2').pay, 800);
-  assert.equal(group.total, 1450);
-  assert.equal(group.total, group.rows.reduce((sum, row) => sum + row.pay, 0));
+test('delivery classification is validated and both forms offer exactly the supported dorms',()=>{
+  assert.equal(validateCatalog({...merchant,deliveryClass:1}).merchant.deliveryClass,1);
+  assert.equal(validateCatalog(merchant).merchant.deliveryClass,2);
+  assert.deepEqual(validateCatalog({...merchant,deliveryClass:'1'}).issues.map(issue=>issue.path),['$.deliveryClass']);
+  const fields=deliveryFields(merchant);
+  const codes=[...fields.matchAll(/value="((?:LY|D)\d+)"/g)].map(match=>match[1]);
+  assert.deepEqual(codes,['LY1','LY2','LY3','LY4','LY5','LY6','LY7','LY8','LY9','D1','D2','D3','D4','D5','D6']);
+  assert.match(fields,/name="willPickup"/);
+  assert.doesNotMatch(deliveryFields({...merchant,deliveryClass:1}),/name="willPickup"/);
 });
 
-test('2. 看板：取餐意愿只接受布尔值；主动认领后成团不产生补贴', () => {
-  const harness = createHarness();
-  syncMemberCatalog(harness.state.members, merchant);
-
-  assert.throws(
-    () => memberAction(harness.state.members, userA, {
-      type: 'save',
-      request: {...requestBase, willPickup: 'yes'},
-    }, {assistant: true, newId: 'req-a'}),
-    /取餐意愿/,
-  );
-
-  memberAction(harness.state.members, userA, {
-    type: 'save',
-    request: {...requestBase, willPickup: true},
-  }, {assistant: true, newId: 'req-a'});
-  assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-a').willPickup, true);
-
-  memberAction(harness.state.members, userB, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-b'});
-
-  const group = harness.state.members.demo.groups.find(g => g.ids.includes('req-a'));
-  assert.ok(group);
-  assert.equal(group.status, 'complete');
-  assert.equal(group.runner, 'req-a');
-  assert.equal(group.feeSubsidy, undefined);
-  assert.deepEqual(group.rows.map(row => row.pay), [800, 800]);
-  assert.equal(group.total, 1600);
+test('gate delivery requires a listed dorm and a boolean opt-in, and different dorms cannot match',()=>{
+  const {save}=setup();
+  for (const dorm of [undefined,'LY10','D7','学校门口','LY1-203']) assert.throws(()=>save(userA,{dorm}),/选择宿舍楼/);
+  for (const willPickup of [undefined,'yes',0]) assert.throws(()=>save(userA,{willPickup}),/取餐/);
+  save(userA,{dorm:'LY1'});
+  const other=save(userB,{dorm:'D1',willPickup:true});
+  assert.equal(other.groups.length,0);
+  const matched=save(userB,{id:other.requests[0].id,dorm:'LY1',willPickup:true});
+  assert.equal(matched.groups[0].dorm,'LY1');
 });
 
-test('3. 看板：本来没人愿意、成单后才有人认领时，平台按配送费份额报销且不改任何金额', () => {
-  const harness = createHarness();
-  syncMemberCatalog(harness.state.members, merchant);
-
-  memberAction(harness.state.members, userA, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-a'});
-  memberAction(harness.state.members, userB, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-b'});
-
-  const settled = harness.state.members.demo.groups.find(g => g.status === 'complete');
-  assert.ok(settled);
-  assert.equal(settled.runner, undefined);
-  const paysBefore = settled.rows.map(row => row.pay);
-
-  memberAction(harness.state.members, userB, {type: 'pickup-volunteer', id: 'req-b'});
-
-  const after = harness.state.members.demo.groups.find(g => g.status === 'complete');
-  assert.equal(after.runner, 'req-b');
-  assert.equal(after.pickupRebate, 150);
-  assert.equal(after.feeSubsidy, undefined);
-  assert.deepEqual(after.rows.map(row => row.pay), paysBefore);
-  assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-b').willPickup, true);
+test('a volunteer is assigned at settlement and does not change the bill',()=>{
+  const {save,settle}=setup();
+  const a=save(userA);
+  const b=save(userB,{willPickup:true,pickupIncentive:true});
+  assert.equal(b.groups[0].runner,undefined);
+  const group=settle(a,b);
+  assert.equal(group.runner,b.requests[0].id);
+  assert.equal(group.runnerAssignment,'volunteer');
+  assert.equal(group.deliveryClass,2);
+  assert.equal(group.feeSubsidy,undefined);
+  assert.equal(group.pickupRebate,undefined);
+  assert.deepEqual(group.rows.map(row=>row.pay),[800,800]);
 });
 
-test('4. 看板：还没成单时有人接手取餐，平台补贴生效且只影响取餐人', () => {
-  const harness = createHarness();
-  syncMemberCatalog(harness.state.members, merchant);
-
-  // awaitHost 让这一单停在「等发起人确认」，不会自动成单
-  memberAction(harness.state.members, userA, {
-    type: 'save',
-    request: {...requestBase, awaitHost: true},
-  }, {assistant: true, newId: 'req-a'});
-  memberAction(harness.state.members, userB, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-b'});
-
-  const pending = harness.state.members.demo.groups.find(g => g.ids.includes('req-a'));
-  assert.ok(pending);
-  assert.equal(pending.status, 'proposed');
-  assert.equal(pending.runner, undefined);
-  assert.equal(pending.feeSubsidy, undefined);
-
-  memberAction(harness.state.members, userB, {type: 'pickup-volunteer', id: 'req-b'});
-
-  const after = harness.state.members.demo.groups.find(g => g.ids.includes('req-a'));
-  assert.equal(after.runner, 'req-b');
-  assert.equal(after.feeSubsidy, 150);
-  assert.equal(after.rows.find(row => row.id === 'req-a').pay, 800);
-  assert.equal(after.rows.find(row => row.id === 'req-b').pay, 650);
-  assert.equal(after.total, 1450);
-  assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-b').pickupIncentive, true);
+test('when nobody volunteers, exactly one group member is assigned and retry keeps that member',()=>{
+  const {save,settle,act}=setup();
+  const a=save(userA,{dorm:'D6'}), b=save(userB,{dorm:'D6'});
+  const group=settle(a,b);
+  assert.equal(group.dorm,'D6');
+  assert.equal(group.runnerAssignment,'random');
+  assert.ok(group.ids.includes(group.runner));
+  const retry=act(userB,{type:'confirm',key:group.key,id:b.requests[0].id}).groups[0];
+  assert.equal(retry.runner,group.runner);
 });
 
-test('5. 助手：claim_pickup 把取餐意愿写进自己的订单；明确拒绝时记下不再追问', async () => {
-  const harness = createHarness();
-  syncMemberCatalog(harness.state.members, merchant);
-  memberAction(harness.state.members, userA, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-a'});
-  ensureDraft(harness.state, userA).draft.orderId = 'req-a';
-
-  const claimModel = {
-    step: async messages => {
-      const toolMsg = messages.find(m => m.role === 'tool');
-      if (!toolMsg) {
-        return {
-          content: '',
-          toolCalls: [{id: 'c1', name: 'claim_pickup', arguments: JSON.stringify({willing: true, user_words: '我来帮忙拿'})}],
-          model: 'mock',
-        };
-      }
-      return {
-        content: '',
-        toolCalls: [{id: 'r1', name: 'reply_to_user', arguments: JSON.stringify({message: '行，这单你去拿。', follow_up_question: '还有想拼的吗？'})}],
-        model: 'mock',
-      };
-    },
-    authorize: async () => ({authorized: true, reason: '用户明确答应'}),
-  };
-
-  await runNaturalTurn({
-    user: userA,
-    text: '这单我来帮忙拿',
-    messageId: randomUUID(),
-    promptConfig: resolveChatPrompt(harness.state.agent),
-    read: harness.read,
-    write: harness.write,
-    model: claimModel,
-  });
-
-  assert.equal(harness.state.members.demo.requests.find(r => r.id === 'req-a').willPickup, true);
-  assert.equal(harness.state.assistant[userA.id].willPickup, true);
-
-  const declineModel = {
-    step: async messages => {
-      const toolMsg = messages.find(m => m.role === 'tool');
-      if (!toolMsg) {
-        return {
-          content: '',
-          toolCalls: [{id: 'c2', name: 'claim_pickup', arguments: JSON.stringify({willing: false, user_words: '我今天不方便'})}],
-          model: 'mock',
-        };
-      }
-      return {
-        content: '',
-        toolCalls: [{id: 'r2', name: 'reply_to_user', arguments: JSON.stringify({message: '好，那这单你自己去拿。', follow_up_question: '还要看点别的吗？'})}],
-        model: 'mock',
-      };
-    },
-    authorize: async () => ({authorized: true, reason: '用户明确拒绝'}),
-  };
-
-  await runNaturalTurn({
-    user: userA,
-    text: '我今天不方便',
-    messageId: randomUUID(),
-    promptConfig: resolveChatPrompt(harness.state.agent),
-    read: harness.read,
-    write: harness.write,
-    model: declineModel,
-  });
-
-  assert.equal(harness.state.assistant[userA.id].pickupDeclined, true);
-  assert.equal(harness.state.assistant[userA.id].willPickup, false);
+test('direct dorm delivery still matches by building and has no collector',()=>{
+  const {save,settle}=setup(1);
+  const a=save(userA,{dorm:'LY9',willPickup:undefined});
+  const other=save(userB,{dorm:'D6',willPickup:true});
+  assert.equal(other.groups.length,0);
+  const b=save(userB,{id:other.requests[0].id,dorm:'LY9',willPickup:true});
+  assert.equal(Object.hasOwn(b.requests[0],'willPickup'),false);
+  const group=settle(a,b);
+  assert.equal(group.deliveryClass,1);
+  assert.equal(group.runner,undefined);
 });
 
-test('6. 上下文：订单状态带取餐信息；成单后没人认领时通知同学去认领', () => {
-  const harness = createHarness();
-  syncMemberCatalog(harness.state.members, merchant);
-  ensureDraft(harness.state, userA);
-  ensureDraft(harness.state, userB);
+test('legacy waiting orders without a building produce no join quote or joinable waiting row',()=>{
+  const members=initialBoard(seed());
+  syncMemberCatalog(members,merchant);
+  const board=members.demo;
+  const old={...requestBase,id:'old',owner:userA.id,alias:userA.name,date:board.now.slice(0,10),
+    assistant:true,manualMatch:true,minSaving:0};
+  board.requests.push(old);
+  const state={members};
+  const options=listOptions(state,userB,{merchant:merchant.name,product:'测试奶茶',time:'18:30'});
+  assert.equal(options.some(option=>option.type==='join'),false);
+  assert.equal(waitingEntries(state,userB,null).some(entry=>entry.peer.id===old.id),false);
+  const stale={...options[0],type:'join',target:old.id};
+  assert.equal(revalidate(state,userB,stale).status,'unavailable');
+});
 
-  memberAction(harness.state.members, userA, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-a'});
-  memberAction(harness.state.members, userB, {
-    type: 'save',
-    request: {...requestBase},
-  }, {assistant: true, newId: 'req-b'});
-
-  const status = orderStatus(harness.state, userA.id, 'req-a');
-  assert.equal(status.state, 'complete');
-  assert.equal(status.pickupNeeded, true);
-  assert.equal(status.pickupRunner, null);
-  assert.deepEqual(status.pickupMembers, ['阿狸', '大熊']);
-
-  // 助手的对话草稿记下各自订单后，状态变化会推送到对方聊天里
-  harness.state.assistant[userA.id].orderId = 'req-a';
-  harness.state.assistant[userB.id].orderId = 'req-b';
-  syncNatural(harness.state, userA.id);
-
-  const notices = harness.state.assistant[userB.id].history.filter(entry => entry.role === 'notice');
-  assert.ok(
-    notices.some(entry => /拿回来|愿意帮忙|取餐/.test(entry.text)),
-    '应提示同学认领取餐，实际通知：' + notices.map(entry => entry.text).join(' | '),
-  );
+test('legacy completed orders retain their collector and recorded pickup payments',()=>{
+  const members=initialBoard(seed());
+  syncMemberCatalog(members,merchant);
+  const board=members.demo;
+  board.requests=[
+    {...requestBase,id:'old-a',owner:userA.id,alias:userA.name,date:board.now.slice(0,10)},
+    {...requestBase,id:'old-b',owner:userB.id,alias:userB.name,date:board.now.slice(0,10)},
+  ];
+  board.groups=[{key:'historical',status:'complete',ids:['old-a','old-b'],
+    runner:'old-a',pickup:'18:30',offer:'Shared order fee',total:1450,
+    feeSubsidy:150,pickupRebate:75,rows:[{id:'old-a',pay:650},{id:'old-b',pay:800}]}];
+  const [order]=matches({members,accounts:[userA,userB]},userA);
+  assert.equal(order.runner,userA.name);
+  assert.equal(order.feeSubsidy,150);
+  assert.equal(order.pickupRebate,75);
+  assert.equal(order.dorm,undefined);
 });
