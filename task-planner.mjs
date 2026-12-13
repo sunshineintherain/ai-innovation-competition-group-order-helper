@@ -1,3 +1,4 @@
+import {compareOptions,decisionFacts,shortlistOptions} from './decision-comparison.mjs';
 // Task requirements are user-owned. Model tool arguments are never edit authority.
 import {availableMerchants} from './board.mjs';
 import {digest, modes, minutes, clock, itemFits, merchantMatches, listOptions, findCrossStoreOptions, findAddonOptimizations, revalidate, publicCard} from './optimizer.mjs';
@@ -26,109 +27,281 @@ function valid(key,value) {
   if (key==='sugar') return ['none','less'].includes(value);
   return typeof value==='string' && value.trim().length>0 && value.length<=80;
 }
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const own=(obj,key)=>Object.hasOwn(obj,key);
+const entry=(value,level='hard',extra={})=>({value,level,source:'user',...extra});
+function snapshot(task) {
+  return structuredClone({constraints:task.constraints,rejections:task.rejections,ranking:task.ranking,clarifications:task.clarifications??{}});
+}
+function remember(task,before) {
+  const after=snapshot(task);
+  if(same(before,after))return;
+  const history=task.requirementHistory??={fields:{},rejections:{}};
+  const track=(section,keys,get)=>{
+    for(const key of keys) {
+      const prev=get(before,key),next=get(after,key);
+      if(same(prev,next))continue;
+      const row=own(history[section],key)?history[section][key]:(history[section][key]={undo:[],redo:[]});
+      row.undo=[...row.undo,prev??null].slice(-12);
+      row.redo=[];
+    }
+  };
+  track('fields',fields,(s,k)=>s.constraints[k]);
+  track('rejections',new Set([...before.rejections,...after.rejections].map(r=>r.id)),(s,k)=>s.rejections.find(r=>r.id===k));
+  task.revision++;
+  task.asked=[];
+}
+export function taskUndoView(task) {
+  const fields=Object.entries(task.requirementHistory?.fields??{});
+  const rejections=Object.entries(task.requirementHistory?.rejections??{});
+  return {
+    undoable:[...fields,...rejections].filter(([,h])=>h.undo.length).map(([key])=>key),
+    redoable:[...fields,...rejections].filter(([,h])=>h.redo.length).map(([key])=>key),
+  };
+}
+function replayEdit(task,edit) {
+  const byRejection=typeof edit.rejectionId==='string' && /^(?:addon|addon_category|item|cross_store|cross_time):[^\s]{1,120}$/.test(edit.rejectionId);
+  const key=byRejection?edit.rejectionId:edit.field;
+  if(!byRejection && !fields.includes(key))throw Error('Invalid requirement');
+  const table=task.requirementHistory?.[byRejection?'rejections':'fields']??{};
+  const row=own(table,key)?table[key]:null;
+  if(!row?.[edit.operation]?.length)throw Error('No requirement history to '+edit.operation);
+  const source=row[edit.operation], dest=row[edit.operation==='undo'?'redo':'undo'];
+  const current=byRejection?task.rejections.find(r=>r.id===key):task.constraints[key];
+  const next=source.pop();
+  dest.push(structuredClone(current??null));
+  if(byRejection){
+    task.rejections=task.rejections.filter(r=>r.id!==key);
+    if(next)task.rejections.push(next);
+    // The implicit add-on toggle belongs to the rejection, not to a later explicit panel edit.
+    if(key==='addon:all') {
+      const c=task.constraints.acceptAddons;
+      if(!next && c?.rejectionId===key)delete task.constraints.acceptAddons;
+      if(next && !c)task.constraints.acceptAddons=entry(false,'hard',{rejectionId:key});
+    }
+  } else {
+    const prev=task.constraints[key];
+    if(next)task.constraints[key]=next;else delete task.constraints[key];
+    if(key==='acceptAddons' && prev?.rejectionId && !next?.rejectionId)task.rejections=task.rejections.filter(r=>r.id!==prev.rejectionId);
+    if(key==='acceptAddons' && next?.rejectionId && !task.rejections.some(r=>r.id===next.rejectionId))
+      task.rejections.push({id:next.rejectionId,strategy:'addon'});
+    if(task.clarifications)delete task.clarifications[key];
+  }
+  task.revision++;
+  task.asked=[];
+}
 export function editTask(task, edit) {
   if (!edit || typeof edit!=='object') throw Error('Invalid requirement edit');
+  if(edit.expectedRevision!=null && edit.expectedRevision!==task.revision)throw Error('Requirement revision changed; reload before editing');
+  if(edit.operation!=null) {
+    if(!['undo','redo'].includes(edit.operation))throw Error('Invalid requirement operation');
+    replayEdit(task,edit);
+    return;
+  }
+  const before=snapshot(task);
   if (edit.ranking) {
     if (!['preserve','fast','price'].includes(edit.ranking)) throw Error('Invalid ranking');
     task.ranking=edit.ranking;
   } else if (typeof edit.removeRejection==='string') {
     const removed=task.rejections.find(r=>r.id===edit.removeRejection);
     task.rejections=task.rejections.filter(r=>r.id!==edit.removeRejection);
-    if (removed?.strategy==='addon') delete task.constraints.acceptAddons;
+    if (removed?.strategy==='addon' && task.constraints.acceptAddons?.rejectionId===removed.id) delete task.constraints.acceptAddons;
   } else {
     const key=edit.field;
     if (!fields.includes(key)) throw Error('Invalid requirement');
     if (edit.remove===true) delete task.constraints[key];
     else {
       if (!valid(key,edit.value) || !['hard','soft','unconfirmed'].includes(edit.level??'hard')) throw Error('Invalid requirement value');
-      const c={value:edit.value,level:edit.level??'hard',source:'user'};
+      const c=entry(edit.value,edit.level??'hard');
       if (key==='time') for (const bound of ['earliest','latest']) {
         if (edit[bound]!=null) { if(!timeRx.test(edit[bound])) throw Error('Invalid time range'); c[bound]=edit[bound]; }
       }
       if(c.earliest && c.latest && c.earliest>c.latest) throw Error('Invalid time range');
+      if(key==='merchant' && c.level==='soft' && edit.allowAny===true)c.allowAny=true;
+      if(key==='deadline' && edit.exclusive===true)c.exclusive=true;
       task.constraints[key]=c;
     }
+    if(task.clarifications)delete task.clarifications[key];
   }
-  task.revision++;
-  task.asked=[];
+  remember(task,before);
 }
-export function updateTask(task,text,changes={},state) {
-  const before=JSON.stringify([task.constraints,task.rejections,task.ranking]);
-  const c=task.constraints;
-  const oldConstraints=structuredClone(c);
-  const parts=text.split(/[，,。;；]/);
-  const clause=value=>parts.find(p=>p.toLowerCase().includes(String(value).toLowerCase()))??text;
-  const soft=t=>/最好|理想|尽量|偏好|prefer|ideally|ideally|around/i.test(t);
-  const hard=t=>/必须|一定|只能|不超过|最多|最晚|不得|must|only|at most|no later|maximum|under|within/i.test(t);
-  for (const [key,value] of Object.entries(changes)) {
-    if (!fields.includes(key) || !valid(key,value)) continue;
-    const scope=clause(value);
-    const level=['budget','quantity','sugar'].includes(key)||hard(scope)?'hard':soft(scope)?'soft':'unconfirmed';
-    if(c[key]?.value===value && (level==='unconfirmed'||(c[key].level==='hard'&&level==='soft')))continue;
-    if(c[key]?.level==='hard' && /[?？]\s*$/.test(text) && !hard(scope) && !/改成|改为|换成|收紧|change to|set to|switch to/i.test(scope))continue;
-    c[key]={value,level,source:'user'};
+
+const durationWords=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty'];
+function duration(text) {
+  if(/晚半小时(?:也没事|也行|可以)|(?:an?other |up to )?half an hour later is (?:fine|ok)|(?:can|could) wait (?:another )?half an hour/i.test(text))return 30;
+  const m=text.match(/(?:可以|允许|接受|can|up to|allow)\s*(?:再(?:多)?等|晚|(?:wait (?:another |up to )?|later(?: by)?\s*))\s*(\d{1,3}|[一二两三四五六七八九十]{1,3}|[a-z]+(?:-[a-z]+)?)\s*(?:分钟|minutes?|mins?)/i)
+    ??text.match(/晚\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*分钟(?:取|拿)?(?:也行|也可以|也没事)/);
+  if(!m)return;
+  const [first,unit]=m[1].toLowerCase().split('-'), i=durationWords.indexOf(first);
+  const end=unit?durationWords.indexOf(unit):0;
+  if(unit&&(i<20||end<1||end>9))return;
+  const n=(i===20?20:i>=21?(i-18)*10:i>=0?i:number(first))+end;
+  return Number.isInteger(n)&&n>0&&n<1440?n:undefined;
+}
+function pickupTokens(text,prior) {
+  const parts=[...text.matchAll(/(?:(上午|中午|下午|晚上|傍晚|凌晨)\s*)?(?<!\d)(\d{1,2}):([0-5]\d)\s*(a\.?m\.?|p\.?m\.?)?(?![\d])/gi)]
+    .map(m=>({index:m.index,label:m[0],period:m[4]?.[0]?.toLowerCase()??m[1],hour:Number(m[2]),min:Number(m[3]),marked24:m[2].startsWith('0')||Number(m[2])>=12}));
+  for(const m of text.matchAll(/(?:(上午|中午|下午|晚上|傍晚|凌晨)\s*)?([零一二两三四五六七八九十]{1,3}|\d{1,2})点(半|([零一二两三四五六七八九十]{1,3}|\d{1,2})分?)?/g)) {
+    const hour=number(m[2]), min=m[3]==='半'?30:m[4]?number(m[4]):0;
+    parts.push({index:m.index,label:m[0],period:m[1],hour,min,marked24:hour>12});
   }
-  const budget=text.match(/(?:budget(?:\s*(?:is|of|up to))?|at most|maximum|最多|预算(?:上限)?|不超过)\s*[:：]?\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?|[一二两三四五六七八九十]{1,3})(?!\d|:|\s*(?:分钟|minutes?))/i);
-  if(budget && valid('budget',Math.round(number(budget[1])*100))) c.budget={value:Math.round(number(budget[1])*100),level:hard(clause(budget[0]))?'hard':soft(clause(budget[0]))?'soft':'hard',source:'user'};
-  const qty=text.match(/\b(\d{1,2})\s*(?:cups?|portions?|items?|bowls?)\b/i);
-  if(qty && Number(qty[1])<=20)c.quantity={value:Number(qty[1]),level:'hard',source:'user'};
-  const times=[...text.matchAll(/\b(\d{1,2}):([0-5]\d)\b/g)].map(m=>m[1].padStart(2,'0')+':'+m[2]).filter(t=>timeRx.test(t));
-  if(times.length>=2 && /到|至|[-–]|between|window|until/i.test(text)) {
-    c.earliest={value:times[0],level:'hard',source:'user'};
-    c.deadline={value:times[1],level:'hard',source:'user'};
-    c.time={value:times[0],level:'soft',earliest:times[0],latest:times[1],source:'user'};
-  } else if(times.length && /最晚|截止|不接受晚于|不能晚于|no later than|deadline|by\s|before\s|not after/i.test(text)) {
-    c.deadline={value:times.at(-1),level:'hard',source:'user'};
-    // A deadline edit does not replace the ideal time.
-    if(changes.time && before) {
-      const old=JSON.parse(before)[0].time;
-      if(old)c.time=old;else delete c.time;
+  parts.sort((a,b)=>a.index-b.index);
+  const meridiem=parts.find(p=>p.period)?.period;
+  return parts.filter(p=>p.hour>=0&&p.hour<=23&&p.min>=0&&p.min<60).map(p=>{
+    let h=p.hour;
+    const period=p.period??(!p.marked24?meridiem:undefined);
+    if(period) {
+      if(['a','上午','凌晨'].includes(period))h=h===12?0:h;
+      else if(['p','下午','晚上','傍晚','中午'].includes(period))h=h<12?h+12:h;
+    } else if (!p.marked24 && h>0 && h<=12) {
+      if(!prior)return {...p,ambiguous:true};
+      const target=minutes(prior);
+      h=[h%12,h%12+12].sort((a,b)=>Math.abs(a*60+p.min-target)-Math.abs(b*60+p.min-target))[0];
     }
-  }
-  const delay=text.match(/(?:可以|允许|接受|can|up to|allow)\s*(?:晚|later(?: by)?\s*)\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*(?:分钟|minutes?|mins?)/i)
-    ?? text.match(/晚\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*分钟(?:取|拿)?(?:也行|也可以|也没事)/);
-  if(delay && c.time) {
-    const n=number(delay[1]);
-    c.time={...c.time,level:'soft',earliest:c.time.value,latest:clock(Math.min(1439,minutes(c.time.value)+n))};
-  }
-  if(/晚半小时(?:也没事|也行|可以)|half an hour later is (?:fine|ok)/i.test(text) && c.time)
-    c.time={...c.time,level:'soft',earliest:c.time.value,latest:clock(Math.min(1439,minutes(c.time.value)+30))};
+    return {...p,value:clock(h*60+p.min)};
+  });
+}
+
+const isSnack=i=>/snacks?|sides?|小食|零食/i.test(i?.category??'');
+export function updateTask(task,text,changes={},state,{focusedAddon}={}) {
+  text=String(text??'').normalize('NFKC');
+  if(/^\s*(?:what if\b|would\b|suppose\b|假如|假设|如果|要是)/i.test(text))return task;
+  const before=snapshot(task), c=task.constraints;
+  const clarification={...before.clarifications};
+  const parts=text.split(/[，,。;；]|\bbut\b|\bwith(?=\s+no\b)|但是|不过|但(?=不)/i);
+  const clause=value=>parts.find(p=>p.toLowerCase().includes(String(value).toLowerCase()))??text;
+  const soft=t=>/最好|理想|尽量|偏好|倾向|prefer|ideally|around/i.test(t);
+  const hard=t=>/必须|一定|只能|不超过|最多|最晚|不得|must|only|at most|no later|maximum|under|within/i.test(t);
+  const explicit=t=>hard(t)||/改成|改为|换成|收紧|设为|调整(?:为|到)|change\b.{0,45}\bto\b|set\b.{0,45}\bto\b|switch to|(?:my\s+)?budget\s+is\b/i.test(t);
+  const question=/\b(?:what|which|when|where|how|is there|are there|do you)\b.{0,180}[?？]\s*$/i.test(text)||/[吗么]\s*[?？]?\s*$/.test(text);
+  const tokens=pickupTokens(text,c.time?.value??c.deadline?.value??c.earliest?.value);
+  const latest=/最晚|截止|不接受晚于|不能晚于|no later than|deadline|\bby\s|\bnot after/i.test(text)||
+    /\bbefore\s/i.test(text)&&!/not before/i.test(text)||
+    tokens.some(p=>/^\s*(?:以前|之前|前)/.test(text.slice(p.index+p.label.length)));
+  const earliest=/最早|不早于|不能早于|no earlier than|earliest|\bafter\s|\bnot before/i.test(text)&&!latest;
+  const exclusiveBefore=/\bbefore\s/i.test(text)&&!/not before/i.test(text)||
+    tokens.some(p=>/^\s*(?:以前|之前|前)/.test(text.slice(p.index+p.label.length)))&&!/不晚于|不迟于/.test(text);
+  const exclusiveAfter=/\bafter\s/i.test(text)&&!/not after/i.test(text);
+  const window=tokens.length>=2 && /到|至|[-–]|between|window|\bto\b/i.test(text);
+  const lookUpStores=state?modes.flatMap(m=>state.members?.[m]?.directories?.[m]??[]):[];
+  const allAddons=/不(?:要|接受|允许|想要)?加购|no add.?ons?\b|without add.?ons?\b|do not add\b(?!\s+(?:any\s+)?snacks?\b)|(?:don['’]t|do not) want any add.?ons?\b/i.test(text);
+  const allSnacks=/不加小食|不要(?:任何)?(?:零食|小食)|no (?:any )?snacks?\b|without (?:any )?snacks?\b|(?:don['’]t|do not) want (?:any )?snacks?\b/i.test(text);
+  const particular=/(?:不要|不想要)\s*(?:这[一]?(?:款|个|份|种)|那[一]?(?:款|个|份|种))|(?:don['’]t|do not) want (?:this|that)(?: particular)? (?:snack|item|add.?on)\b/i.test(text);
+  const rejectWord=/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(text);
+  const namedRejected=rejectWord&&!allSnacks&&!allAddons ? [...new Map(lookUpStores.flatMap(s=>s.items).filter(i=>
+    i.name.length>=2 && parts.some(part=>/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(part)&&part.toLowerCase().includes(i.name.toLowerCase()))
+  ).map(i=>[i.id,i])).values()] : [];
+  const focusedItem=particular && !namedRejected.length && modes.includes(focusedAddon?.mode)
+    ?state?.members?.[focusedAddon.mode]?.directories?.[focusedAddon.mode]
+      ?.find(s=>s.id===focusedAddon.merchant)?.items
+      ?.find(i=>i.id===focusedAddon.item && isSnack(i))
+    :null;
+  const rejectStore=/不换店|不接受换店|same store only|no (?:other stores|store switch)/i.test(text);
+  const allowStore=/(?:可以|允许)换店|店(?:铺)?可以换|other stores? (?:are )?(?:ok|fine)|allow other stores|\bcan (?:switch|change) stores\b/i.test(text)&&!rejectStore;
+  const retainProduct=/商品(?:不能|不可以|不要|不得)换|不(?:能|要|得)换商品|but not (?:the )?products?\b|same product only|do not (?:change|switch) products?/i.test(text);
   const reject=(strategy,item)=>{
     const id=strategy+':'+(item??'all');
     if(!task.rejections.some(r=>r.id===id))task.rejections.push({id,strategy,...(item?{item}:{}),reason:text.slice(0,180)});
   };
-  // Adding a side must not replace the requested main item or its quantity.
-  if(/(?:加|带上|add)\s*(?:一|1|a|one)?\s*(?:份|个)?/i.test(text) && !/不加|no add|without|不要/i.test(text) && changes.product && oldConstraints.product && changes.product!==oldConstraints.product.value) {
-    c.product=oldConstraints.product;
-    if(oldConstraints.quantity)c.quantity=oldConstraints.quantity;else delete c.quantity;
-    c.acceptAddons={value:true,level:'hard',source:'user'};
+  function set(key,value,level,extra={},permit=false) {
+    if(!valid(key,value))return;
+    const old=c[key];
+    if(old?.value===value && old.level==='hard' && level!=='hard')return;
+    if(old?.level==='hard' && !permit && (old.value!==value||level!=='hard'))return;
+    c[key]=entry(value,level,extra);
+    delete clarification[key];
   }
-  if(/不(?:要|接受|允许)?加购|不加小食|no add.?ons?|without add.?ons?|do not add/i.test(text)) {
-    c.acceptAddons={value:false,level:'hard',source:'user'}; reject('addon');
-  } else if(/可以加购|接受加购|allow add.?ons?|add.?ons? (?:are )?ok/i.test(text)) {
-    c.acceptAddons={value:true,level:'hard',source:'user'};
-    task.rejections=task.rejections.filter(r=>r.strategy!=='addon');
-  }
-  if(/不换店|不接受换店|same store only|no (?:other stores|store switch)/i.test(text)) reject('cross_store');
-  if(/可以换店|允许换店|other stores? (?:are )?(?:ok|fine)|allow other stores/i.test(text)) {
-    task.rejections=task.rejections.filter(r=>r.strategy!=='cross_store');
-    if(c.merchant)c.merchant={...c.merchant,level:'soft',allowAny:true};
-  }
-  if(/不要|不想要|不接受|no |not |don't want/i.test(text) && !/不加购|no add.?ons/i.test(text)) {
-    const shops=state?modes.flatMap(m=>state.members[m].directories[m]):[];
-    for(const item of shops.flatMap(s=>s.items))if(text.toLowerCase().includes(item.name.toLowerCase())) {
-      reject('item',item.id);
-      if(changes.product===item.name) {
-        const old=JSON.parse(before)[0].product;
-        if(old)c.product=old;else delete c.product;
+  if(!question) {
+    for (const [key,value] of Object.entries(changes)) {
+      if (!fields.includes(key) || !valid(key,value)) continue;
+      if(key==='time' && (tokens.length||latest||earliest))continue;
+      const scope=clause(value);
+      const productStatedPositively=scope!==text && !/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(scope);
+      if(key==='product' && (particular||allSnacks||allAddons||namedRejected.length||retainProduct) && !productStatedPositively)continue;
+      const level=soft(scope)?'soft':['budget','quantity','sugar'].includes(key)||hard(scope)?'hard':'unconfirmed';
+      if(c[key]?.value===value && level==='unconfirmed')continue;
+      set(key,value,level,{},explicit(scope)&&level==='hard');
+    }
+    const budget=text.match(/(?:budget(?:\s*(?:is|of|up to|at most|to))?|at most|maximum|最多|预算(?:上限)?(?:改成|改为)?|不超过)\s*[:：]?\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?|[一二两三四五六七八九十]{1,3})(?!\d|:|\s*(?:分钟|minutes?))/i)
+      ??text.match(/\bbudget\b.{0,20}\bto\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?)/i);
+    if(budget) {
+      const scope=clause(budget[0]), next=Math.round(number(budget[1])*100), isSoft=soft(scope)&&!hard(scope);
+      set('budget',next,isSoft?'soft':'hard',{},!isSoft&&(explicit(scope)||next<(c.budget?.value??Infinity)));
+    }
+    const qty=text.match(/\b(\d{1,2})\s*(?:cups?|portions?|items?|bowls?)\b/i);
+    if(qty)set('quantity',Number(qty[1]),'hard',{},explicit(clause(qty[0])));
+    if(tokens.length) {
+      if(window||latest||earliest) {
+        const min=window?tokens[0]:earliest?tokens.at(-1):null,max=window||latest?tokens.at(-1):null;
+        if(min?.ambiguous)clarification.earliest='ambiguous_daypart';
+        if(max?.ambiguous)clarification.deadline='ambiguous_daypart';
+        if(min?.value&&max?.value&&min.value>max.value)clarification.deadline='invalid_window';
+        else {
+          if(min?.value)set('earliest',min.value,'hard',exclusiveAfter&&!window?{exclusive:true}:{},true);
+          if(max?.value)set('deadline',max.value,'hard',exclusiveBefore&&!window?{exclusive:true}:{},true);
+          if(window && min?.value&&max?.value)set('time',min.value,'soft',{earliest:min.value,latest:max.value});
+        }
+      } else {
+        const t=tokens[0], level=hard(clause(t.label))?'hard':soft(clause(t.label))?'soft':'unconfirmed';
+        if(t.ambiguous)clarification.time='ambiguous_daypart';
+        else set('time',t.value,level,{},level==='hard'||(explicit(clause(t.label))&&!soft(clause(t.label))));
+      }
+    }
+    const delay=duration(text);
+    if(delay) {
+      if(!c.time?.value||c.time.source==='legacy')clarification.time='missing_anchor';
+      else if(c.time.level==='hard')clarification.time='would_relax_pickup';
+      else {
+        const target=minutes(c.time.value)+delay, deadline=c.deadline;
+        if(target>=1440)clarification.time='crosses_midnight';
+        else if(deadline?.level==='hard' && (target>minutes(deadline.value)||deadline.exclusive&&target===minutes(deadline.value)))clarification.time='would_relax_deadline';
+        else {
+          c.time={...c.time,level:'soft',earliest:c.time.earliest??c.time.value,latest:clock(target)};
+          delete clarification.time;
+        }
       }
     }
   }
-  for(const [key,label] of Object.entries(names))if(new RegExp(`(?:取消|撤销|删除)${label}|remove ${key}`,'i').test(text))delete c[key];
+  const sideOnly=/(?:加|带上|\badd)\s*(?:一|1|a|one)?\s*(?:份|个)?/i.test(text) && !/不加|no add|without|不要/i.test(text);
+  if(!question && sideOnly && changes.product && before.constraints.product && changes.product!==before.constraints.product.value) {
+    c.product=before.constraints.product;
+    if(before.constraints.quantity)c.quantity=before.constraints.quantity;else delete c.quantity;
+    if(c.acceptAddons?.value!==false)c.acceptAddons=entry(true);
+    else clarification.acceptAddons='would_relax_addons';
+  }
+  if(!question && allAddons) {
+    c.acceptAddons=entry(false,'hard',{rejectionId:'addon:all'});
+    reject('addon');
+  } else if(!question && /可以加购|接受加购|allow add.?ons?|add.?ons? (?:are )?ok/i.test(text)) {
+    c.acceptAddons=entry(true);
+    task.rejections=task.rejections.filter(r=>r.strategy!=='addon');
+    delete clarification.acceptAddons;
+  }
+  if(!question && allSnacks)reject('addon_category','snack');
+  if(!question && rejectStore)reject('cross_store');
+  if(!question && allowStore) {
+    task.rejections=task.rejections.filter(r=>r.strategy!=='cross_store');
+    if(c.merchant)c.merchant={...c.merchant,level:'soft',allowAny:true};
+    if(retainProduct) {
+      if(c.product)c.product={...c.product,level:'hard',exact:true};
+      else clarification.product='unknown_product';
+    }
+  }
+  const rejectedItem=namedRejected.length===1?namedRejected[0]:focusedItem;
+  if(!question && rejectedItem) {
+    reject('item',rejectedItem.id);
+    delete clarification.rejections;
+  }
+  if(!question && (particular||namedRejected.length>1)&&!rejectedItem)clarification.rejections='unknown_rejected_item';
+  for(const [key,label] of Object.entries(names))
+    if(new RegExp('^(?:\\s*(?:please\\s+)?remove '+key+'\\b|\\s*(?:请)?(?:取消|撤销|删除)'+label+')','i').test(text)){
+      delete c[key];delete clarification[key];
+    }
   if(/尽快成团|fastest|join quickly/i.test(text))task.ranking='fast';
   if(/优先低价|cheapest|lowest price/i.test(text))task.ranking='price';
   if(/尽量不改|preserve|fewest changes/i.test(text))task.ranking='preserve';
-  if(before!==JSON.stringify([c,task.rejections,task.ranking])) {task.revision++;task.asked=[];}
+  task.clarifications=clarification;
+  remember(task,before);
   return task;
 }
 export function taskPrefs(task) {
@@ -145,10 +318,10 @@ export function assessOption(task,o,state) {
     if(key==='budget')same=o.pay<=c.value;
     if(key==='quantity')same=o.quantity===c.value;
     if(key==='time'){same=o.time===c.value;allowed=c.level==='soft' && !!(c.earliest||c.latest) && o.time>=(c.earliest??c.value) && o.time<=(c.latest??c.value);}
-    if(key==='deadline')same=o.time<=c.value;
-    if(key==='earliest')same=o.time>=c.value;
+    if(key==='deadline')same=c.exclusive?o.time<c.value:o.time<=c.value;
+    if(key==='earliest')same=c.exclusive?o.time>c.value:o.time>=c.value;
     if(key==='merchant'){same=merchantMatches(shop??{id:o.merchant??'',name:o.store??''},c.value);allowed=c.level==='soft' && c.allowAny===true;}
-    if(key==='product')same=!!item && itemFits({...item,stock:Infinity},{product:c.value});
+    if(key==='product')same=!!item && (c.exact?[item.id,item.name].some(v=>v?.toLowerCase()===c.value.toLowerCase()):itemFits({...item,stock:Infinity},{product:c.value}));
     if(key==='sugar')same=!!item && itemFits({...item,stock:Infinity},{sugar:c.value});
     if(key==='acceptAddons')same=c.value || !o.addons?.length;
     if(same)retained.push(key);else {
@@ -158,6 +331,7 @@ export function assessOption(task,o,state) {
     }
   }
   for(const r of task.rejections)if((r.strategy==='addon' && o.addons?.length) ||
+    (r.strategy==='addon_category' && r.item==='snack' && (isSnack(item)||o.addons?.some(a=>isSnack(shop?.items.find(i=>i.id===a.item))))) ||
     (r.strategy==='cross_store' && changes.some(c=>c.field==='merchant')) ||
     (r.strategy==='item' && (o.item===r.item||o.addons?.some(a=>a.item===r.item))))conflicts.push({code:'rejected',certainty:'confirmed',rejection:r.id});
   if(o.addons?.length && task.constraints.acceptAddons?.value!==true && !conflicts.some(c=>c.code==='rejected')) {
@@ -168,9 +342,19 @@ export function assessOption(task,o,state) {
 export function planningVersion(state,task) {
   return digest([task.revision,...modes.map(m=>{const b=state.members[m];return [b.now,b.directories[m],b.requests.map(({owner,id,merchant,item,qty,earliest,latest,addons,targetPeer,date})=>({owner,id,merchant,item,qty,earliest,latest,addons,targetPeer,date})),b.groups.map(g=>[g.key,g.ids,g.confirmed])];})]);
 }
-export function planTask(state,user,task) {
+export function planTask(state,user,task,{onProgress=()=>{}, snackOnly=false}={}) {
   const prefs=taskPrefs(task), started=Date.now();
-  const search={attempts:0,maxAttempts:1800,maxMs:150,limited:false,scope:'current catalogs and currently open orders'};
+  const activeStages=new Set();
+  const stage=name=>{
+    if(!activeStages.has(name)){activeStages.add(name);onProgress(name,'started');}
+  };
+  const end=(name,facts)=>{if(activeStages.delete(name))onProgress(name,'done',facts);};
+  onProgress('checking_stores','started');
+  const allShops=modes.flatMap(m=>availableMerchants(state.members[m]));
+  const shops=allShops.filter(s=>merchantMatches(s,prefs.merchant));
+  const items=shops.flatMap(s=>s.items).filter(i=>itemFits({...i,stock:Infinity},{...prefs,quantity:1}));
+  onProgress('checking_stores','done',{checkedStores:new Set(allShops.map(s=>s.id)).size});
+  const search={attempts:0,maxAttempts:1800,maxMs:150,limited:false,scope:'current catalogs and currently open orders',stage};
   const raw=listOptions(state,user,{...prefs,budget:undefined},{limit:1800,budget:search,deadline:started+search.maxMs});
   if(prefs.merchant && !task.rejections.some(r=>r.strategy==='cross_store') && !search.limited)
     raw.push(...listOptions(state,user,{...prefs,merchant:undefined,budget:undefined},{limit:1800,budget:search,deadline:started+search.maxMs}));
@@ -182,39 +366,49 @@ export function planTask(state,user,task) {
     const known={};findAddonOptimizations(state,user,prefs,{known,primaryOptions:raw,limit:3,budget:search,deadline:started+search.maxMs});
     raw.push(...Object.values(known));
   }
+  end('finding_partners');
+  end('calculating_prices');
+  stage('comparing_alternatives');
   const conflicts=[],candidates=[],proposals=[];
   for(const o of raw) {
+    if(snackOnly){
+      const shop=state.members[o.mode].directories[o.mode].find(s=>s.id===o.merchant);
+      if(!o.addons?.some(a=>shop?.items.some(i=>i.id===a.item&&/snack|sides?|小食|零食/i.test(i.category??''))))continue;
+    }
     const v=assessOption(task,o,state);
     const option={...o,taskRevision:task.revision,retained:v.retained,changes:v.changes,matchStatus:v.allowed?(o.type==='join'?'joinable':'waiting'):'approval_required'};
+    option.decision=decisionFacts(option,task.constraints.time?.value);
     if(v.allowed)candidates.push(option);
     else if(!v.conflicts.some(c=>c.code==='rejected'))proposals.push(option);
     conflicts.push(...v.conflicts);
   }
   // Evidence distinguishes unavailable inventory from absence of a current match.
-  const shops=modes.flatMap(m=>availableMerchants(state.members[m])).filter(s=>merchantMatches(s,prefs.merchant));
-  const items=shops.flatMap(s=>s.items).filter(i=>itemFits({...i,stock:Infinity},{...prefs,quantity:1}));
   if(!items.length)conflicts.push({code:'product_unknown',certainty:'unknown'});
   else if(items.every(i=>(i.stock??Infinity)<(prefs.quantity??1)))conflicts.push({code:'stock',certainty:'confirmed'});
-  if(!candidates.some(o=>o.type==='join'))conflicts.push({code:'no_partner',certainty:'not_found'});
+  if(!candidates.some(o=>o.type==='join'))conflicts.push({code:'no_partner',certainty:search.limited?'unknown':'not_found'});
   if(candidates.some(o=>o.underMinimum))conflicts.push({code:'minimum',certainty:'confirmed'});
   if(!raw.length && items.length && !conflicts.some(c=>c.code==='stock'))conflicts.push({code:'pickup_unavailable',certainty:'not_found'});
-  const score=o=>o.changes.reduce((n,c)=>n+(c.allowed?1:10),0);
-  const rank=(a,b)=>task.ranking==='price' ? a.pay-b.pay||score(a)-score(b) : task.ranking==='fast' ? Number(a.type!=='join')-Number(b.type!=='join')||a.time.localeCompare(b.time)||score(a)-score(b) : score(a)-score(b)||Number(a.type!=='join')-Number(b.type!=='join')||a.pay-b.pay;
-  const unique=rows=>{const seen=new Set();return rows.sort(rank).filter(o=>{const k=[o.merchant,o.item,o.type,o.time,JSON.stringify(o.addons)].join('|');if(seen.has(k))return false;seen.add(k);return true;});};
-  const valid=unique(candidates), pending=unique(proposals).sort((a,b)=>
-    Number(a.type!=='join')-Number(b.type!=='join') || score(a)-score(b) ||
-    Math.abs(minutes(a.time)-minutes(prefs.time??a.time))-Math.abs(minutes(b.time)-minutes(prefs.time??b.time))||rank(a,b));
-  const selected=[];
-  for(const o of valid)if(!selected.length||selected.every(p=>p.merchant!==o.merchant||p.type!==o.type||p.item!==o.item||Boolean(p.addons.length)!==Boolean(o.addons.length))) {selected.push(o);if(selected.length===3)break;}
+  const valid=compareOptions(candidates,task.ranking);
+  const pending=compareOptions(proposals,task.ranking).sort((a,b)=>
+    Number(a.mode==='demo')-Number(b.mode==='demo') ||
+    Number(a.type!=='join')-Number(b.type!=='join') ||
+    a.changes.filter(c=>!c.allowed).length-b.changes.filter(c=>!c.allowed).length ||
+    Math.abs(minutes(a.time)-minutes(prefs.time??a.time))-Math.abs(minutes(b.time)-minutes(prefs.time??b.time)));
+
+  // Keep one recommendation, then materially different actionable alternatives.
+  // A single blocked alternative is useful only after the valid ones.
+  const selected=shortlistOptions(valid);
   if(selected.length<3 && pending.length)selected.push(pending[0]);
+  end('comparing_alternatives',{comparedOptions:valid.length});
   const unknown=Object.entries(task.constraints).find(([k,c])=>c.level==='unconfirmed' && selected.some(o=>o.changes.some(x=>x.field===k)) && !task.asked.includes(k));
   if(unknown)task.asked.push(unknown[0]);
+  delete search.stage;
   search.elapsedMs=Date.now()-started;
   return {version:planningVersion(state,task),taskRevision:task.revision,candidates:valid,proposals:pending.slice(0,1),selected,
     conflicts:[...new Map(conflicts.map(c=>[c.code+':'+(c.field??''),c])).values()],
     question:unknown?{field:unknown[0],value:unknown[1].value}:null,search};
 }
-export function refreshTaskPlan(state,user,draft,{force=false,cause='requirements_changed'}={}) {
+export function refreshTaskPlan(state,user,draft,{force=false,cause='requirements_changed',onProgress}={}) {
   const task=ensureTask(draft);
   if(!Object.keys(task.constraints).length && !task.rejections.length && !draft.plan)return false;
   const version=planningVersion(state,task);
@@ -225,7 +419,7 @@ export function refreshTaskPlan(state,user,draft,{force=false,cause='requirement
   const watched=staged && !previous.some(option=>option.ref===staged.ref)?[staged,...previous]:previous;
   const affected=watched.map(option=>({option,verdict:revalidate(state,user,option)}))
     .filter(({option,verdict})=>option.taskRevision!==task.revision || verdict.status!=='available');
-  const plan=planTask(state,user,task);
+  const plan=planTask(state,user,task,{onProgress});
   draft.plan={...plan,candidates:plan.candidates.slice(0,24)};
   for(const o of plan.selected)draft.known[o.ref]=o;
   draft.presented=[...new Set([...(draft.presented??[]),...plan.selected.map(o=>o.ref)])].slice(-24);
