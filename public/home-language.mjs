@@ -1,6 +1,23 @@
 import {getLanguage, saveLanguage, STORAGE_KEY} from './language.mjs';
 
 const english = new Map(Object.entries({
+  '多人拼单':'Multi-person orders','查看多人订单':'View multi-person orders',
+  '输入 API Key':'Enter API key','尚未填写':'Not configured','已保存模型接口。':'Model provider saved.',
+  '密钥格式无效。':'Invalid API key format.',
+  '保存并测试':'Save and test',
+  'API Key 已保存。留空会保留现有密钥，重新输入可替换。':'API key saved. Leave the field blank to keep it or enter a new key to replace it.',
+  '尚未保存 API Key。填写后可保存并测试连接。':'No API key is saved. Enter one to save and test the connection.',
+  '测试成功，模型接口已响应。':'Connection test passed. The model responded.',
+  '请先填写 API Key。':'Enter an API key first.',
+  '接口鉴权失败，请检查 API Key 和模型访问权限。':'Authentication failed. Check the API key and model access permissions.',
+  '模型服务余额不足，请检查服务商账户。':'The model provider reported insufficient balance. Check your provider account.',
+  '模型服务限制了请求频率或额度，请稍后重试。':'The provider rate-limited the request or reached a quota. Try again later.',
+  '服务地址发生重定向，请填写最终的 API 地址。':'The endpoint redirected. Enter the final API URL.',
+  '无法连接模型服务，请检查服务地址和网络。':'Could not reach the model provider. Check the service URL and network.',
+  '模型响应超时，请重试。':'The model request timed out. Try again.',
+  '模型已响应，但未返回可用的文本，请检查模型配置。':'The model responded without usable text. Check the model configuration.',
+  '模型服务未返回有效的 Chat Completions 数据。':'The provider did not return a valid Chat Completions response.',
+  '模型服务返回了无法解析的响应，请检查服务地址。':'The provider returned an unreadable response. Check the service URL.',
   '用户名可包含空格、符号和表情，共 2 至 40 个字符。':'Use 2 to 40 characters. Spaces, symbols, and emoji are welcome.',
   '用户名须为 2 至 40 个字符，且不能包含换行或控制字符。':'Use 2 to 40 characters without line breaks or control characters.',
   '密码长度须为 10 至 128 个字符。':'Use a password with 10 to 128 characters.',
@@ -30,7 +47,13 @@ const attributeMap = new Map([
 ]);
 
 function translateDynamic(text) {
+  if (text.startsWith('接口已保存。测试失败：')) {
+    const reason = text.slice('接口已保存。测试失败：'.length);
+    return 'Provider saved. Connection test failed: ' + (english.get(reason) ?? translateDynamic(reason));
+  }
   const patterns = [
+    [/^模型服务拒绝请求（HTTP (\d+)），请核对服务地址和模型名称。$/, 'Provider rejected the request (HTTP $1). Check the service URL and model name.'],
+    [/^模型服务返回 HTTP (\d+)，请稍后重试。$/, 'The provider returned HTTP $1. Try again later.'],
     [/^目录共有 (\d+) 家演示商家、(\d+) 家真实商家。$/, 'The catalog contains $1 demo and $2 live restaurants.'],
     [/^演示商家 · (\d+) 家$/, '$1 demo restaurants'], [/^真实商家 · (\d+) 家$/, '$1 live restaurants'],
     [/^当前解析服务 · (.+)$/, 'Current parsing service · $1'], [/^取餐日期 · (.+)$/, 'Pickup date · $1'],

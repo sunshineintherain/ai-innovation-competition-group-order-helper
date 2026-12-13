@@ -34,7 +34,15 @@
 - **人话数字也算报价**：助手说「七块五」和说「RM7.50」同样算报了价，服务端会自动把对应的报价卡补出来。
 - **内部标注不外泄**：`[报价卡：…]`、`【系统通知】` 这类只给模型看的标注不会出现在给用户的话里。
 - **查不完也不晾人**：模型把本轮查询次数用完时，服务端拿这一轮已经查到的报价直接回话，并附上报价卡，而不是回一句「没查到」。
-- **查不到就给方向**：条件太紧时，服务端会逐级放宽并把在售商品和可取时段一起给出来，助手据此只调整一次时间，而不是反复换店换品名重复搜索。
+- **查不到就给方向**：服务端保留硬约束和已拒绝的策略，在已允许的范围内比对当前目录和等待订单。超出范围的候选须先批准条件调整，再核对新报价。
+
+### 本次任务要求与重新规划
+
+展开 **我的要求** 可以修改单项条件、撤销拒绝记录，或者在没有待处理拼单时开始新任务。比如「最好 18:30，可以晚十分钟」保留 18:30 为理想时间，允许查到 18:40。「最晚 18:35」会额外限制候选，原来的预算和商品要求继续生效。
+
+主推方案和备选按当前排序重新计算。需要调整条件的卡片先列出更改，再让用户批准并重新报价。有伙伴退出、商品售罄或报价变化时，打开的页面会显示新方案及差异。关闭页面后不会收到更新。已确认的订单可继续从订单页查看。
+
+连续变化演示在 [本地验收步骤](docs/task-planning-demo.md)。
 
 ### 18:30 奶茶演示
 
@@ -127,6 +135,10 @@ node server.mjs
 Open **http://127.0.0.1:4173** in a browser. The core application needs no installation, network connection, API key or model download. One Node process owns one board. Stop it with Ctrl+C. Set `PORT` to change the port, or `CAMPUS_STATE` to use a different state file. Use a separate state file for each running server. The default store is `.local/board.json`. The local URL works on the computer running the server.
 
 **Demo controls → Reset demo** restores the two fictional students, original menu, simulated offer and frozen 1 December 2026, 12:10 MYT clock. The separate public board uses current Malaysia time. Its directory starts empty. A reset preserves public merchant data and public requests.
+
+## Multi-person orders
+
+Sign in and open **多人拼单 / Multi-person orders**. Add several items to your own basket, enter other participants' draft requirements, or paste the three-person drink example from the [reproducible demo](docs/multi-orders-demo.md) into the assistant. Each participant uses their own account and invitation code to claim a draft and confirm only their own part. The organizer can compare and select plans. Each suborder is submitted separately once its members confirm.
 
 ## Five-minute product walkthrough
 

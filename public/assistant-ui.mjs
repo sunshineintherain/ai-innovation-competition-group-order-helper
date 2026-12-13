@@ -10,6 +10,7 @@ export function renderContacts(contacts, esc) {
 }
 
 const WELCOME_TEXT = '嗨！我是你的校园拼单搭子 ✦ 不管是想喝杯奶茶回血、找人平摊配送费，还是凑满减白拿小食，直接跟我聊就行！今天想吃点或喝点什么呀？';
+const WELCOME_EN = 'Hi! I can help you find a group order, split delivery fees, or make the most of a deal. What would you like to eat or drink today?';
 
 const STARTER_PROMPTS = [
   {text: '想喝杯奶茶，帮我看看怎么拼最省钱', hint: '分步沟通口味、预算与取餐时间'},
@@ -17,10 +18,18 @@ const STARTER_PROMPTS = [
   {text: '我想点暮色茶铺 18:00 的经典奶茶', hint: '智能比对跨时段现成单与凑单加购'},
   {text: 'Fern Table 中午点一份鸡饭怎么凑满减最划算？', hint: '满减规则试算与最优小食加购'},
 ];
+const STARTER_PROMPTS_EN = [
+  {text: 'How can I get the best price for milk tea?', hint: 'Compare flavours, budgets, and pickup times'},
+  {text: 'Is anyone waiting for a milk tea group order tonight?', hint: 'Find open orders across stores and pickup times'},
+  {text: 'I’d like classic milk tea at 18:00.', hint: 'Compare open orders and add-on deals'},
+  {text: 'What is the best lunch deal if I order chicken rice from Fern Table?', hint: 'Check minimum spend and add-ons'},
+];
 
-export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
+export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMulti}) {
+  const english = document.documentElement.lang === 'en';
+  const say = (zh,en) => english ? en : zh;
   main.innerHTML = `<div class="page-head assistant-head"><h1>AI 拼单助手</h1>
-    <p>直接跟校园拼单搭子聊聊想吃什么、预算或取餐时间；左侧可随时翻看菜单与店铺优惠，点选菜品一键让搭子帮你算最省方案。</p></div>
+    <p>${say('直接跟校园拼单搭子聊聊想吃什么、预算或取餐时间；左侧可随时翻看菜单与店铺优惠，点选菜品一键让搭子帮你算最省方案。','Tell the assistant what you want, your budget, or your pickup time. Choose an item from the menu to compare group-order options.')}</p></div>
     <div class="assistant-mascot" aria-hidden="true"><img src="/pigeon-dance.webp" alt=""></div>
     <div class="assistant-layout">
       <section class="panel product-panel" aria-labelledby="product-title">
@@ -42,6 +51,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       <section class="panel assistant-chat" aria-labelledby="chat-title">
         <header><span class="assistant-symbol" aria-hidden="true">✦</span><h2 id="chat-title" tabindex="-1">拼单对话</h2>
           <button class="btn small waiting-toggle" type="button" aria-expanded="false" aria-controls="waiting-panel">等待拼单</button></header>
+        <details id="requirements-panel" class="requirements-panel"><summary>${say('我的要求','My requirements')}</summary><div id="requirements-content"></div></details>
+        <section id="plan-comparison" aria-live="polite"></section>
         <div id="chat-thread" class="chat-thread" aria-live="polite" aria-relevant="additions text"></div>
         <div id="chat-thinking" class="chat-thinking" aria-hidden="true" hidden>
           <span class="think-orb"><span class="think-ring"><i></i><i></i><i></i></span><span class="think-core">✦</span></span>
@@ -268,7 +279,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       card.overBudget ? '<span class="quote-overbudget">超出预算</span>' : '',
     ].filter(Boolean).join('');
     const isPending = pendingRef === card.ref;
-    const controls = interactive
+    const controls = card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}</small>` : interactive && card.matchStatus==='approval_required'
+      ? `<button type="button" class="btn small" data-card-op="approve-adjustment" data-ref="${esc(card.ref)}">${say('允许这些调整并重新报价','Allow these changes and requote')}</button>` : interactive
       ? (isPending
         ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin ? '确认加入' : '确认发起'}</button><button type="button" class="btn small" data-card-op="hold">先不办</button></div>`
         : `<div class="quote-actions"><button type="button" class="btn small" data-card-op="select" data-ref="${esc(card.ref)}">核对这个</button></div>`)
@@ -281,13 +293,37 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       `<div class="quote-meta">${esc(card.time)} · ${esc(card.point)} · ${priceLine}</div>` +
       `${tags ? `<div class="quote-tags">${tags}</div>` : ''}` +
       `${card.reason ? `<small class="quote-reason">${esc(card.reason)}</small>` : ''}` +
+      `${card.matchStatus ? `<p>${esc(say({joinable:'已有可加入订单',waiting:'需要等待伙伴',approval_required:'需要允许调整条件'}[card.matchStatus],{joinable:'Existing group available',waiting:'Waiting for a partner',approval_required:'Requirement changes need approval'}[card.matchStatus]))}</p>` : ''}` +
+      `${card.retained?.length ? `<small>${say('保留：','Kept: ')}${card.retained.map(k=>esc(fieldName(k))).join(' · ')}</small>` : ''}` +
+      `${card.changes?.length ? `<p>${say('变化：','Changes: ')}${card.changes.map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))+(c.allowed?say('（已允许）',' (allowed)'):say('（待批准）',' (approval needed)'))).join(' · ')}</p>` : ''}` +
       controls +
       `</div>`;
+  }
+
+  const fieldNames={budget:['预算上限','Budget limit'],time:['理想时间','Ideal pickup'],deadline:['最晚取餐','Latest pickup'],earliest:['最早取餐','Earliest pickup'],merchant:['店铺','Store'],product:['商品','Item'],quantity:['数量','Quantity'],sugar:['糖度','Sugar'],acceptAddons:['接受加购','Allow add-ons']};
+  const diffFields={store:['店铺','Store'],pay:['应付金额','Payment'],type:['匹配状态','Match status']};
+  const fieldName=key=>say(...(fieldNames[key]??diffFields[key]??[key,key]));
+  const formatValue=(key,value)=>value==null?say('未确认','Unconfirmed'):['budget','pay'].includes(key)?rm(value):key==='type'?(value==='join'?say('可加入','Joinable'):say('待伙伴','Waiting')):typeof value==='boolean'?(value?say('是','Yes'):say('否','No')):String(value);
+  function renderRequirements(chat) {
+    const requirements=chat?.requirements, box=get('#requirements-content');
+    const rows=Object.entries(requirements?.constraints??{}).map(([key,c])=>`<li><b>${esc(fieldName(key))}</b> ${esc(formatValue(key,c.value))} · ${say({hard:'必须满足',soft:'偏好',unconfirmed:'等级待确认'}[c.level],{hard:'Required',soft:'Preferred',unconfirmed:'Priority unconfirmed'}[c.level])}${c.latest?' · '+esc((c.earliest??c.value)+'–'+c.latest):''}<button type="button" class="btn small" data-edit-requirement="${key}">${say('修改','Edit')}</button><button type="button" class="btn small" data-remove-requirement="${key}">${say('撤销','Remove')}</button></li>`).join('');
+    const rejected=(requirements?.rejections??[]).map(r=>`<li>${esc(r.reason)} <button class="btn small" type="button" data-remove-rejection="${esc(r.id)}">${say('撤销拒绝','Undo rejection')}</button></li>`).join('');
+    const canStartNew=chat && ['none','gone','complete','host_left'].includes(chat.status?.state);
+    const html=`<p>${say('仅用于本次任务；刷新后保留。更新仅在页面在线时展示。','For this task only; saved across refreshes. Updates are shown while this page is online.')}</p><ul>${rows}</ul><ul>${rejected}</ul><form id="requirement-edit"><label>${say('修改一项','Edit one requirement')}<select name="field">${Object.keys(fieldNames).map(k=>`<option value="${k}">${esc(fieldName(k))}</option>`).join('')}</select></label><label>${say('值（预算使用 RM）','Value (budget in RM)')}<input name="value" maxlength="80" required></label><label>${say('约束等级','Priority')}<select name="level"><option value="hard">${say('必须满足','Required')}</option><option value="soft">${say('偏好，调整范围另行确认','Preferred; changes require a range')}</option></select></label><div data-time-range hidden><label>${say('允许最早取餐','Earliest allowed pickup')}<input type="time" name="earliest"></label><label>${say('允许最晚取餐','Latest allowed pickup')}<input type="time" name="latest"></label></div><button class="btn small" type="submit">${say('保存要求','Save requirement')}</button></form>${canStartNew?`<button class="btn small" type="button" data-card-op="new-task">${say('开始新任务','Start a new task')}</button>`:''}`;
+    if(box.dataset.content!==html && !box.contains(document.activeElement)){box.innerHTML=html;box.dataset.content=html;}
+    const comparison=get('#plan-comparison'), plan=chat?.comparison;
+    const event=chat?.replan;
+    const eventText=event?`<div class="replan-notice"><b>${say('方案已重新核算','Options recalculated')}</b><p>${say(event.cause==='requirements_changed'?'你的要求发生变化。':'伙伴、库存、目录或报价状态发生变化。',event.cause==='requirements_changed'?'Your requirements changed.':'Partner, inventory, catalog or quote state changed.')}</p><p>${say('保留：','Kept: ')}${event.retained.map(fieldName).map(esc).join(' · ')}</p><p>${event.changes.map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))).join(' · ')||say('暂无可替代方案，原要求仍保留。','No replacement available; requirements are retained.')}</p></div>`:'';
+    const conflicts={budget:['超预算','Over budget'],deadline:['超过允许时间','Outside allowed time'],stock:['库存不足','Insufficient stock'],minimum:['起送金额不足','Below minimum order'],no_partner:['当前没有兼容伙伴','No current compatible partner'],product_unknown:['商品信息无法确认','Unconfirmed product information'],pickup_unavailable:['未查到可用时间','No pickup slot found'],requirement:['部分要求不匹配','Requirements differ'],permission:['调整尚未获准','Permission needed'],rejected:['已拒绝的策略','Rejected strategy']};
+    const result=plan?`${eventText}<label>${say('方案排序','Rank options')}<select id="plan-ranking"><option value="preserve" ${requirements?.ranking==='preserve'?'selected':''}>${say('尽量不改需求','Fewest changes')}</option><option value="fast" ${requirements?.ranking==='fast'?'selected':''}>${say('尽快成团','Join quickly')}</option><option value="price" ${requirements?.ranking==='price'?'selected':''}>${say('优先低价','Lowest price')}</option></select></label><div class="quote-list">${plan.cards.map((card,i)=>`<section><h3>${i===0?say('主推方案','Recommended'):say('备选方案','Alternative')}</h3>${renderCard(card,true,chat?.pending?.ref)}</section>`).join('')}</div>${!plan.cards.length?`<p>${say('当前未找到可行方案','No feasible option found currently')}</p>`:''}<ul>${plan.conflicts.filter(c=>!plan.cards.some(o=>o.matchStatus!=='approval_required')||['minimum','no_partner'].includes(c.code)).map(c=>`<li>${esc(say(...(conflicts[c.code]??[c.code,c.code])))} · ${say({confirmed:'已确认',unknown:'信息未知',not_found:'本轮未查到'}[c.certainty],{confirmed:'Confirmed',unknown:'Unknown',not_found:'Not found in this search'}[c.certainty])}</li>`).join('')}</ul><small>${say('搜索当前目录和等待订单；跨店方案分别结算。','Searched current catalogs and waiting orders. Other-store alternatives use separate checkout.')}${plan.search.limited?say('已达本轮搜索上限，保留已有结果。','Search limit reached; existing results retained.'):''}</small>`:'';
+    if(comparison.dataset.content!==result){comparison.innerHTML=result;comparison.dataset.content=result;}
+    for(const control of [...box.querySelectorAll('button,input,select'),...comparison.querySelectorAll('button,select')])control.disabled=busy;
   }
 
   function render() {
     renderCatalog();
     const chat = data.chat;
+    renderRequirements(chat);
     const entries = chat?.history ?? [];
     const lastAssistantIndex = entries.reduce((last, entry, index) => entry.role === 'assistant' ? index : last, -1);
     const pendingRef = chat?.pending?.ref;
@@ -299,12 +335,12 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
             const openBtn = entry.kind === 'complete' && data.matches?.length
               ? `<div><button type="button" class="btn small" data-open-latest-match>查看订单详情与联系方式</button></div>`
               : '';
-            return `<div class="bubble notice-bubble" data-kind="${esc(entry.kind ?? '')}">${esc(entry.text)}${openBtn}</div>`;
+            return `<div class="bubble notice-bubble" data-kind="${esc(entry.kind ?? '')}">${esc(english ? entry.textEn ?? entry.text : entry.text)}${openBtn}</div>`;
           }
           const cards = (entry.cards ?? []).map(card => renderCard(card, index === lastAssistantIndex, pendingRef)).join('');
           return `<div class="bubble assistant-bubble"><p>${esc(entry.text)}</p>${cards ? `<div class="quote-list">${cards}</div>` : ''}</div>`;
         }).join('')
-      : `<div class="bubble assistant-bubble"><p>${esc(WELCOME_TEXT)}</p></div>`;
+      : `<div class="bubble assistant-bubble"><p>${esc(say(WELCOME_TEXT,WELCOME_EN))}</p></div>`;
 
     if (thread.dataset.content !== html) {
       thread.innerHTML = html;
@@ -315,13 +351,14 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
 
     let buttons = '';
     if (!chat) {
-      buttons = STARTER_PROMPTS.map(sample =>
-        `<button type="button" class="chat-choice" data-starter="${esc(sample.text)}"><span>「${esc(sample.text)}」</span><small>${esc(sample.hint)}</small></button>`
+      buttons = (english ? STARTER_PROMPTS_EN : STARTER_PROMPTS).map(sample =>
+        `<button type="button" class="chat-choice" data-starter="${esc(sample.text)}"><span>${esc(say(`「${sample.text}」`,sample.text))}</span><small>${esc(sample.hint)}</small></button>`
       ).join('');
     } else {
       if (chat.pending?.kind === 'confirm') {
         buttons += `<button type="button" class="chat-choice" data-card-op="confirm"><span>确认成单</span><small>同意对方加入你的拼单</small></button>`;
       }
+      if(chat.status?.state==='host_left')buttons+=`<button type="button" class="chat-choice" data-card-op="cancel"><span>${say('撤回失效申请','Withdraw expired request')}</span></button>`;
       if (chat.status?.pickup?.needed) {
         buttons += `<button type="button" class="chat-choice" data-pickup-claim><span>我来帮忙取</span><small>这单你去拿，不用分摊配送费</small></button>`;
       }
@@ -342,10 +379,10 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     const modelHtml = busy
       ? '<span>正在思考并查询实时拼单…</span>'
       : status === 'fallback'
-      ? `<span>本轮模型降级（${esc(chat?.modelNote || '暂时不可用')}），已用离线查询，未执行写入。</span><button type="button" class="btn small" data-natural-retry>重试 AI 回复</button>`
+      ? `<span>${say('本轮模型降级，已切换到离线查询。','The model is temporarily unavailable. Offline results are shown.')}</span><button type="button" class="btn small" data-natural-retry>重试 AI 回复</button>`
       : (status === 'offline' || !data.agentName)
-      ? '<span>离线模式 · 实时目录查询，可通过报价卡按钮核对办理</span>'
-      : `<span>AI 拼单搭子在线（${esc(data.agentName)}）· 实时比价与凑单优化</span>`;
+      ? `<span>${say('离线模式 · 实时目录查询，可通过报价卡按钮核对办理','Offline mode · Search the live catalog and review options on the quote cards')}</span>`
+      : `<span>${say(`AI 拼单搭子在线（${esc(data.agentName)}）· 实时比价与凑单优化`,`AI assistant online (${esc(data.agentName)}) · Compare prices and group deals`)}</span>`;
     if (model.dataset.content !== modelHtml) {
       model.innerHTML = modelHtml;
       model.dataset.content = modelHtml;
@@ -401,6 +438,27 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     }
   }
 
+  const requirementAction=edit=>send({type:'message',id:data.chat?.id,revision:data.chat?.revision,messageId:crypto.randomUUID(),action:{op:'requirements',edit}});
+  get('#requirements-content').addEventListener('click',event=>{
+    if(event.target.closest('[data-card-op]'))return onCardClick(event);
+    const remove=event.target.closest('[data-remove-requirement]');
+    const reject=event.target.closest('[data-remove-rejection]');
+    const edit=event.target.closest('[data-edit-requirement]');
+    if(remove)requirementAction({field:remove.dataset.removeRequirement,remove:true});
+    if(reject)requirementAction({removeRejection:reject.dataset.removeRejection});
+    if(edit){const f=get('#requirement-edit'),key=edit.dataset.editRequirement,c=data.chat.requirements.constraints[key];f.elements.field.value=key;f.elements.value.value=key==='budget'?c.value/100:String(c.value);f.elements.level.value=c.level==='soft'?'soft':'hard';f.elements.earliest.value=c.earliest??'';f.elements.latest.value=c.latest??'';f.querySelector('[data-time-range]').hidden=key!=='time';f.elements.value.focus();}
+  });
+  get('#requirements-content').addEventListener('change',event=>{
+    if(event.target.name==='field')event.target.form.querySelector('[data-time-range]').hidden=event.target.value!=='time';
+  });
+  get('#requirements-content').addEventListener('submit',event=>{
+    event.preventDefault();const f=event.target,field=f.elements.field.value,raw=f.elements.value.value.trim();
+    const value=field==='budget'?Math.round(Number(raw)*100):field==='quantity'?Number(raw):field==='acceptAddons'?/^(true|yes|是|允许)$/i.test(raw):raw;
+    requirementAction({field,value,level:f.elements.level.value,...(field==='time'?{earliest:f.elements.earliest.value||undefined,latest:f.elements.latest.value||undefined}:{})});
+  });
+  get('#plan-comparison').addEventListener('change',event=>{if(event.target.id==='plan-ranking')requirementAction({ranking:event.target.value});});
+  get('#plan-comparison').addEventListener('click',event=>onCardClick(event));
+
   function askAgentWithPrompt(promptText) {
     if (busy) return;
     chatForm.elements.text.value = promptText.slice(0, 250);
@@ -440,7 +498,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     const askBtn = event.target.closest('[data-ask-item]');
     if (!askBtn) return;
     event.preventDefault();
-    askAgentWithPrompt(`我想看看${askBtn.dataset.shop}的${askBtn.dataset.item}，帮我算算怎么拼或凑单最划算？`);
+    askAgentWithPrompt(say(`我想看看${askBtn.dataset.shop}的${askBtn.dataset.item}，帮我算算怎么拼或凑单最划算？`,
+      `What is the best group-order or add-on deal for ${askBtn.dataset.item} from ${askBtn.dataset.shop}?`));
   };
 
   toggle.onclick = () => setWaiting(waiting.hidden);
@@ -547,7 +606,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     if (!row || busy) return;
     if (matchMedia('(max-width: 1080px)').matches) setWaiting(false);
     get('#chat-title').focus();
-    askAgentWithPrompt(`我想看看${row.shop} ${row.earliest} 的${row.product}拼单，加入的话怎么算？`);
+    askAgentWithPrompt(say(`我想看看${row.shop} ${row.earliest} 的${row.product}拼单，加入的话怎么算？`,
+      `What would I pay to join the ${row.product} order from ${row.shop} at ${row.earliest}?`));
   };
 
   actions.onclick = event => {
@@ -557,7 +617,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
       return;
     }
     if (event.target.closest('[data-pickup-claim]')) {
-      askAgentWithPrompt('这单我来帮忙拿');
+      askAgentWithPrompt(say('这单我来帮忙拿','I can collect this group order.'));
       return;
     }
     onCardClick(event);
@@ -567,6 +627,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent}) {
     event.preventDefault();
     const text = chatForm.elements.text.value;
     if (!text.trim()) return;
+    if (handoffMulti?.(text)) return;
     const chat = data.chat;
     if (unsentMessage?.text !== text || unsentMessage?.revision !== chat?.revision || unsentMessage?.id !== chat?.id) {
       unsentMessage = {type: 'message', id: chat?.id, revision: chat?.revision, text, messageId: crypto.randomUUID()};

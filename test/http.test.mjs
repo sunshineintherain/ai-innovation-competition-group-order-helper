@@ -10,6 +10,7 @@ import {newAccount} from '../auth.mjs';
 import {transact} from '../board.mjs';
 import {GUARDRAIL_SECTION_MARKER} from '../agent-default.mjs';
 import {randomUUID} from 'node:crypto';
+import {multiShop, namedItem, products} from './multi-fixture.mjs';
 
 async function installation(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(),'campus-accounts-'));
@@ -56,6 +57,47 @@ function checkoutFor(chat, overrides={}) {
   assert.ok(terms?.time && terms?.point);
   return {time:terms.time,point:terms.point,groupKey:terms.groupKey,meeting:'merchant',...overrides};
 }
+
+test('multi-orders HTTP atomically confirms one shared-stock purchase, isolates accounts and restores its receipt',async t=>{
+  const {client,password,restart} = await installation(t);
+  const admin=client(), a=client(), b=client();
+  await admin('/api/login',{name:'admin',password});
+  await admin('/api/action',{type:'catalog',raw:multiShop('qa-last',[
+    {...products.sugar,stock:1},
+  ],{fee:0})});
+  const credentials = name=>({name,password:'synthetic-password',whatsapp:'+60125550123'});
+  await a('/api/register',credentials('Multitest A'),201);
+  await b('/api/register',credentials('Multitest B'),201);
+  const path='/api/multi-orders';
+  const member=name=>({name,latest:'18:40',budget:1000,pickup:'self',
+    lines:[namedItem(products.sugar,1,{merchant:'qa-last',sugarFree:true})]});
+  async function setup(account,name) {
+    const input={type:'create',requestId:randomUUID(),title:name,mode:'demo',members:[member(name)]};
+    const {task} = await account(path,input);
+    assert.equal((await account(path,input)).task.id,task.id);
+    const selected=await account(path,{type:'select',taskId:task.id,ref:task.plan.proposals[0].ref});
+    return {taskId:task.id,version:selected.task.orders[0].version};
+  }
+  const [first,second] = await Promise.all([setup(a,'Concurrent A'),setup(b,'Concurrent B')]);
+  await b(path+'?task='+first.taskId,undefined,404);
+  await b(path,{type:'confirm',taskId:first.taskId,version:first.version},404);
+  const race = await Promise.allSettled([a(path,{type:'confirm',...first}),b(path,{type:'confirm',...second})]);
+  assert.equal(race.filter(r=>r.status==='fulfilled').length,1);
+  const winnerIndex=race.findIndex(r=>r.status==='fulfilled');
+  const [winner,loser,receipt,unfilled,winnerName]=winnerIndex===0 ?
+    [a,b,first,second,'Multitest A'] : [b,a,second,first,'Multitest B'];
+  await loser(path,{type:'confirm',...unfilled},409);
+  assert.equal((await loser(path+'?task='+unfilled.taskId)).task.orders[0].reason,'stock');
+  const retry = await winner(path,{type:'confirm',...receipt});
+  assert.equal(retry.task.submittedCount,1);
+  assert.equal(retry.tasks[0].ownOrders[0].row.pay,800);
+  await restart();
+  await winner('/api/login',credentials(winnerName));
+  const reload = await winner(path+'?task='+receipt.taskId);
+  assert.equal(reload.tasks[0].ownOrders.length,1);
+  assert.equal(reload.tasks[0].ownOrders[0].version,receipt.version);
+  assert.equal(reload.tasks[0].ownOrders[0].status,'submitted');
+});
 
 function assistant(client) {
   return {
@@ -191,7 +233,8 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
 
   // Revise constraints -> retains budget & quantity.
   const second=await send(a,'还是喝无糖，晚半小时也没事');
-  assert.deepEqual(second.data.chat.preferences,{product:'奶茶',time:'19:30',sugar:'none',budget:1200});
+  assert.deepEqual(second.data.chat.preferences,{product:'奶茶',time:'19:00',sugar:'none',budget:1200});
+  assert.equal(second.data.chat.requirements.constraints.time.latest,'19:30');
 
   // Hesitation and mild praise must NOT write even if the model attempts start_group.
   await send(a,'宿舍那家听着不错，先别下，我问问室友');
@@ -230,10 +273,10 @@ test('conversational agent uses tool loop, blocks unconfirmed writes, notifies p
   assert.equal((await b('/api/my-board')).requests.length,1);
 
   // C's stale join fails because B already took the seat.
-  const cPending=(await send(c,'可以，算我一个')).data.chat.pending;
-  const staleC=await assistant(c).card('join',cPending.ref);
+  const cReply=(await send(c,'可以，算我一个')).data.chat;
+  assert.equal(cReply.pending,null);
   assert.equal((await c('/api/my-board')).requests.length,0);
-  assert.match(staleC.chat.message,/已满|名额|未能办理/);
+  assert.match(cReply.message,/已满|名额|未能办理|确认/);
 
   // A proactively receives a join notice without asking, then confirms.
   const aBeforeConfirm=await a('/api/assistant');
@@ -512,6 +555,8 @@ test('conversational addon unlocks minimum order and releases WhatsApp contacts 
   assert.ok(addonCard,'Expected addon_unlock join card with 茶冻');
   assert.equal(addonCard.pay,800);
 
+  assert.equal(addonCard.matchStatus,'approval_required');
+  await b.card('approve-adjustment',addonCard.ref);
   const bSelected=await b.card('select',addonCard.ref);
   await b.card('join',bSelected.chat.pending.ref);
 
@@ -599,15 +644,20 @@ test('unbound WhatsApp account gets 403 on POST /api/assistant until bound, and 
   await admin('/api/action',{type:'catalog',raw:shop});
 
   // Confirming stale ref is intercepted by revalidate ('price_changed'), writes nothing, and stages new RM9.00 quote
-  const intercepted=await a.card('join',staged.chat.pending.ref);
-  assert.match(intercepted.chat.message,/没办成|价格|新报价/);
+  const invalidated=await a.view();
+  assert.equal(invalidated.chat.pending,null,'price event invalidates the old checkout immediately');
+  const intercepted=await aClient('/api/assistant',{type:'message',id:invalidated.chat.id,revision:invalidated.chat.revision,messageId:randomUUID(),
+    action:{op:'join',ref:staged.chat.pending.ref,checkout:checkoutFor(staged.chat)}});
+  assert.match(intercepted.chat.message,/最新|报价|价格/);
   assert.equal((await aClient('/api/my-board')).requests.length,0);
   assert.deepEqual((await b.view()).matches,[]);
-  assert.ok(intercepted.chat.pending?.ref);
-  assert.equal(intercepted.chat.pending.pay,900);
+  assert.equal(intercepted.chat.pending,null);
+  const newCard=intercepted.chat.comparison.cards.find(c=>c.type==='join' && c.store==='庭院茶屋');
+  assert.equal(newCard.pay,900);
+  const renewed=await a.card('select',newCard.ref);
 
   // Confirming the refreshed quote and host approval completes the order at new total RM18.00 (750*2 + 300)
-  await a.card('join',intercepted.chat.pending.ref);
+  await a.card('join',renewed.chat.pending.ref);
   const complete=await b.card('confirm');
   const [match]=complete.matches;
   assert.equal(match.total,1800);
@@ -640,6 +690,7 @@ test('approved cross-store switch rechecks aggregate stock and preserves origina
   assert.equal((await aClient('/api/my-board')).requests[0].merchant,'evening-tea');
 
   // Original stages switching to courtyard-tea (2 cups + Waiting's 1 cup = 3 total)
+  await a.card('approve-adjustment',crossStoreCard.ref);
   const stagedSwitch=await a.card('select',crossStoreCard.ref);
   assert.equal(stagedSwitch.chat.pending.store,'庭院茶屋');
 
@@ -652,8 +703,11 @@ test('approved cross-store switch rechecks aggregate stock and preserves origina
   await updateStock(2);
 
   // Attempting to join courtyard-tea fails revalidate and preserves Original's evening-tea order
-  const blockedSwitch=await a.card('join',stagedSwitch.chat.pending.ref);
-  assert.match(blockedSwitch.chat.message,/没办成|无法加入|库存/);
+  const changedView=await a.view();
+  assert.equal(changedView.chat.pending,null);
+  const blockedSwitch=await aClient('/api/assistant',{type:'message',id:changedView.chat.id,revision:changedView.chat.revision,messageId:randomUUID(),
+    action:{op:'join',ref:stagedSwitch.chat.pending.ref,checkout:checkoutFor(stagedSwitch.chat)}});
+  assert.match(blockedSwitch.chat.message,/没办成|无法加入|库存|最新/);
   const preservedBoard=await aClient('/api/my-board');
   assert.equal(preservedBoard.requests.length,1);
   assert.equal(preservedBoard.requests[0].id,origOrderId);
@@ -664,6 +718,7 @@ test('approved cross-store switch rechecks aggregate stock and preserves origina
   await updateStock(3);
   const reSearch=await a.say('暮色茶铺 18:30 2杯 经典奶茶');
   const freshCross=reSearch.chat.history.at(-1).cards.find(c=>c.store==='庭院茶屋' && c.type==='join');
+  await a.card('approve-adjustment',freshCross.ref);
   const reStaged=await a.card('select',freshCross.ref);
   await a.card('join',reStaged.chat.pending.ref);
   const done=await b.card('confirm');

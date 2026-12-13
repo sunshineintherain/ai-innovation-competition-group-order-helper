@@ -8,6 +8,15 @@ export const signedRm = value => (value < 0 ? '-RM' + ((-value) / 100).toFixed(2
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
 export const clock = value => [Math.floor(value / 60), value % 60].map(n => String(n).padStart(2, '0')).join(':');
+function searchStopped(budget,deadline) {
+  if(!budget)return false;
+  if(budget.attempts>=budget.maxAttempts || Date.now()>=deadline) {
+    budget.limited=true;
+    return true;
+  }
+  budget.attempts++;
+  return false;
+}
 
 const CATEGORY_GROUPS = [
   /奶茶|茶饮|果茶|乌龙|茉莉|红茶|milk\s*tea|boba|tea\b|fizz|limau|drink/i,
@@ -262,6 +271,11 @@ export function publicCard(option) {
     mode,
     reason,
     overBudget: !!overBudget,
+    taskRevision: option.taskRevision,
+    matchStatus: option.matchStatus,
+    retained: option.retained,
+    changes: option.changes,
+    invalid: option.invalid,
   };
 }
 
@@ -299,7 +313,7 @@ export function revalidate(state, user, snap) {
   if (snap.type === 'publish') {
     const option = makeOption(snap.mode, shop, item, order, undefined, undefined, meta);
     if (!option) return {status: 'unavailable', why: '库存或取货条件已变化'};
-    return {status: option.pay === snap.pay ? 'available' : 'price_changed', option};
+    return {status: option.key === snap.key ? 'available' : 'price_changed', option};
   }
 
   const peer = board.requests.find(request => request.id === snap.target);
@@ -316,12 +330,12 @@ export function revalidate(state, user, snap) {
   }
   const option = makeOption(snap.mode, shop, item, order, peer, group, meta);
   if (!option) return {status: 'unavailable', why: '当前条件下无法加入'};
-  return {status: option.pay === snap.pay ? 'available' : 'price_changed', option};
+  return {status: option.key === snap.key ? 'available' : 'price_changed', option};
 }
 
-export function listOptions(state, user, prefs = {}, {joinOnly = false} = {}) {
+export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 8, budget, deadline = Infinity} = {}) {
   const matches = [], fresh = [], differentTime = [];
-  for (const mode of modes) {
+  search: for (const mode of modes) {
     const board = state.members[mode];
     const unavailable = new Set(board.groups.flatMap(group => group.ids));
     for (const shop of availableMerchants(board)) {
@@ -336,6 +350,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false} = {}) {
           item.category?.toLowerCase() !== prefs.product.toLowerCase() &&
           item.name.toLowerCase().includes(prefs.product.toLowerCase());
         for (const time of times) {
+          if (searchStopped(budget,deadline)) break search;
           const order = makeOrder(user, prefs, shop, item, time, board);
           if (prefs.addons?.length && !(order.addons?.length)) continue;
           if (typeof inspect(order, shop, board.now) === 'string') continue;
@@ -352,6 +367,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false} = {}) {
             }
           }
           for (const peer of peers) {
+            if (searchStopped(budget,deadline)) break search;
             if (peer.earliest > time || peer.latest < time) continue;
             if (!namedItem && !prefs.sugar && !order.addons?.length && peer.item !== item.id) {
               const sameOrder = makeOrder(user, prefs, shop, shop.items.find(i => i.id === peer.item) ?? item, time, board);
@@ -385,7 +401,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false} = {}) {
     ...fresh.sort(sort),
     ...differentTime.sort((a, b) =>
       Math.abs(minutes(a.time) - minutes(prefs.time ?? a.time)) - Math.abs(minutes(b.time) - minutes(prefs.time ?? b.time)) || sort(a, b)),
-  ].slice(0, 8);
+  ].slice(0, limit);
 }
 
 function addonBadgeForPublish(shop, order, now) {
@@ -437,7 +453,7 @@ function formatShiftLabel(diffMinutes) {
 
 /* ------------------------------------------------------------------ 1. 跨时段智能寻拼 */
 
-export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseOrder, limit = 3} = {}) {
+export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseOrder, limit = 3, budget, deadline = Infinity} = {}) {
   const requestedTime = baseOrder?.earliest ?? prefs.time;
   if (!requestedTime) return [];
 
@@ -461,7 +477,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
   }
 
   const results = [];
-  for (const mode of modes) {
+  search: for (const mode of modes) {
     const board = state.members[mode];
     const unavailable = new Set(board.groups.flatMap(group => group.ids));
     const merchants = availableMerchants(board);
@@ -486,6 +502,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
 
       for (const item of candidateItems) {
         for (const slot of slots) {
+          if(searchStopped(budget,deadline))break search;
           const order = makeOrder(
             user,
             {...prefs, quantity: baseOrder?.qty ?? prefs.quantity ?? 1},
@@ -560,7 +577,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
 
 /* ------------------------------------------------------------------ 2. 跨餐馆替代拼单推荐 */
 
-export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, baseOrder, primaryOptions = [], limit = 3} = {}) {
+export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, baseOrder, primaryOptions = [], limit = 3, budget, deadline = Infinity} = {}) {
   let originalShop = null;
   let originalItem = null;
   let originalBoard = null;
@@ -616,7 +633,7 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
   }
 
   const candidates = [];
-  for (const mode of modes) {
+  search: for (const mode of modes) {
     const board = state.members[mode];
     const unavailable = new Set(board.groups.flatMap(group => group.ids));
     for (const shop of availableMerchants(board)) {
@@ -634,6 +651,7 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
 
         // Priority A: Instant group with waiting peer at same or nearby slot
         for (const slot of slots) {
+          if(searchStopped(budget,deadline))break search;
           const shift = requestedTime ? minutes(slot) - minutes(requestedTime) : 0;
           if (requestedTime && Math.abs(shift) > 90) continue;
           const order = makeOrder(user, {...prefs, quantity: qty, addons: undefined}, shop, item, slot, board);
@@ -780,7 +798,7 @@ function buildAddonSummary({addonDesc, addonMenuSum, unlockedBenefit, payBeforeS
   return `加购 ${addonDesc}（原价 ${rm(addonMenuSum)}）解锁「${unlockedBenefit}」，实付 ${rm(payAfterSen)}（仅多花 ${rm(netExtraCost)} 即可拿下 ${rm(addonMenuSum)} 小食，比单买省 ${rm(Math.max(0, netSavingVsSeparate))}）。`;
 }
 
-export function findAddonOptimizations(state, user, prefs = {}, {known = {}, baseOrder, primaryOptions = [], joinOnly = false, limit = 3} = {}) {
+export function findAddonOptimizations(state, user, prefs = {}, {known = {}, baseOrder, primaryOptions = [], joinOnly = false, limit = 3, budget, deadline = Infinity} = {}) {
   const targets = [];
 
   for (const mode of modes) {
@@ -815,7 +833,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
 
   const recommendations = [];
 
-  for (const {mode, board, shop, item: baseItem, time: defaultTime, qty, existingAddons} of targets) {
+  search: for (const {mode, board, shop, item: baseItem, time: defaultTime, qty, existingAddons} of targets) {
     const slots = availableSlots(shop, board.now);
     if (!slots.length) continue;
     const unavailable = new Set(board.groups.flatMap(g => g.ids));
@@ -851,6 +869,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
         const beforeDiscountVal = (baseLine.amount + peerLine.amount + shop.fee) - (beforePairPricing.options[0]?.total ?? (baseLine.amount + peerLine.amount + shop.fee));
 
         for (const extraRaw of baskets) {
+          if(searchStopped(budget,deadline))break search;
           const mergedAddons = normalizeAddons(shop, [...existingAddons, ...extraRaw], baseItem.id, qty);
           if (mergedAddons.length <= existingAddons.length &&
               JSON.stringify(mergedAddons) === JSON.stringify(existingAddons)) continue;
@@ -940,6 +959,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
           const beforeDiscount = (baseLine.amount + shop.fee) - beforeSolo.options[0].total;
 
           for (const extraRaw of baskets) {
+          if(searchStopped(budget,deadline))break search;
             const mergedAddons = normalizeAddons(shop, [...existingAddons, ...extraRaw], baseItem.id, qty);
             if (JSON.stringify(mergedAddons) === JSON.stringify(existingAddons)) continue;
             const nextOrder = {...baseReq, addons: mergedAddons};

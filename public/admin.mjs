@@ -33,8 +33,9 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
   <label>显示名称<input name="name" required maxlength="80"></label>
   <label>服务地址<input name="baseUrl" type="url" required placeholder="https://api.deepseek.com"></label>
   <label>模型名<input name="model" required maxlength="120"></label>
-  <label>API Key<input name="apiKey" type="password" autocomplete="new-password" spellcheck="false"></label>
-  <div class="button-row"><button class="btn solid">保存接口</button>${button('取消编辑', 'cancel-provider')}</div></form></section>
+  <label>API Key<input name="apiKey" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="provider-key-status"></label>
+  <small id="provider-key-status"></small>
+  <div class="button-row"><button class="btn solid">保存接口</button><button class="btn" value="test">保存并测试</button>${button('取消编辑', 'cancel-provider')}</div></form></section>
   <section class="panel"><h2>Agent 提示词</h2>
   <div class="prompt-tabs" role="tablist" aria-label="提示词模块切换">
     <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="chat-prompt-section" data-prompt-tab="chat">
@@ -115,7 +116,10 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
     for (const key of ['name', 'baseUrl', 'model']) providerForm.elements[key].value = p?.[key] || '';
     const key = providerForm.elements.apiKey;
     key.value = '';
-    key.placeholder = p?.keyMask ? '已保存 ' + p.keyMask + '，留空沿用' : '输入 API Key';
+    key.placeholder = p?.keyMask ? p.keyMask : '输入 API Key';
+    find('#provider-key-status').textContent = p?.keyMask
+      ? 'API Key 已保存。留空会保留现有密钥，重新输入可替换。'
+      : '尚未保存 API Key。填写后可保存并测试连接。';
     find('[data-do=cancel-provider]').hidden = !p;
   }
 
@@ -140,16 +144,30 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
     renderProviders();
     renderHistory();
     renderChatHistory();
+    return next;
+  }
+
+  async function checkProviderConnection(id) {
+    await api('admin/test', {id});
+    notify('测试成功，模型接口已响应。');
   }
 
   providerForm.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
       const values = Object.fromEntries(new FormData(providerForm));
+      values.apiKey = values.apiKey.trim();
       if (!values.apiKey) delete values.apiKey;
-      await mutate({type: 'provider-save', ...(editId ? {id: editId} : {}), ...values});
-      editProvider(null);
-      notify('已保存模型接口。');
+      const next = await mutate({type: 'provider-save', ...(editId ? {id: editId} : {}), ...values});
+      if (!next) return;
+      const saved = next.providers.find(p => p.id === next.savedProviderId);
+      editProvider(saved);
+      if (e.submitter.value !== 'test') {
+        notify('已保存模型接口。');
+        return;
+      }
+      try { await checkProviderConnection(saved.id); }
+      catch (error) { notify('接口已保存。测试失败：' + error.message, true); }
     });
   };
   find('[data-do=cancel-provider]').onclick = () => editProvider(null);
@@ -165,8 +183,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
     busy(trigger, async () => {
       switch (trigger.dataset.do) {
         case 'test':
-          await api('admin/test', {id: p.id});
-          notify('测试成功，模型接口已响应。');
+          await checkProviderConnection(p.id);
           break;
         case 'select':
           await mutate({type: 'provider-select', id: p.id});

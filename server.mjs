@@ -26,6 +26,7 @@ import {store, fail, credentials, newAccount, publicAccount, administrator, veri
 import {assistantView} from './assistant.mjs';
 import {runNaturalTurn, syncNatural, ensureDraft, naturalView, redactText} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
+import {multiAction, multiView, reconcileMultiOrders} from './multi-orders.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 mkdirSync(dirname(store), {recursive:true});
@@ -35,6 +36,7 @@ function initialize(legacy) {
 }
 let state = previous.legacy ? previous : initialize(previous);
 function commit(next, actorId) {
+  reconcileMultiOrders(next);
   syncNatural(next, actorId);
   writeFileSync(store + '.tmp', JSON.stringify(next), {mode:0o600});
   renameSync(store + '.tmp', store);
@@ -73,7 +75,7 @@ function startSession(req, account) {
 }
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp'};
 const staticFiles = new Map([['/','public/home.html'],['/demo','public/index.html']]);
-for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','pigeon-dance.webp'])
+for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
@@ -107,7 +109,7 @@ function assistantBoard(user) {
   return {...assistantView(state,user),merchants:[...availableMerchants(state.members.demo),...availableMerchants(state.members.live)]};
 }
 const naturalBusy=new Map();
-const cardLabels={select:'查看报价',start:'确认发起',join:'确认加入',confirm:'确认成单',hold:'先不办'};
+const cardLabels={select:'查看报价',start:'确认发起',join:'确认加入',confirm:'确认成单',cancel:'撤回失效申请',hold:'先不办',requirements:'修改我的要求','approve-adjustment':'批准条件调整','new-task':'开始新任务'};
 
 async function handleNaturalMessage(req,user,body) {
   if (typeof body.messageId!=='string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(body.messageId))
@@ -121,13 +123,15 @@ async function handleNaturalMessage(req,user,body) {
   }
   const action=body.action && typeof body.action==='object' && !Array.isArray(body.action) &&
     typeof body.action.op==='string' && Object.hasOwn(cardLabels,body.action.op) ?
-    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{}), checkout:body.action.checkout} : null;
+    {op:body.action.op,...(typeof body.action.ref==='string'?{ref:body.action.ref}:{}), checkout:body.action.checkout,edit:body.action.edit} : null;
   let text=typeof body.text==='string'?body.text.trim():'';
   if (body.type==='retry-natural') {
     if (!draft || draft.workflow!=='natural' || !draft.lastUserText) fail(409,'没有可重试的消息。');
     text=draft.lastUserText;
   } else if (action && !text) {
-    text=cardLabels[action.op];
+    text=(body.language==='en'
+      ? {select:'Review this quote',hold:'Hold off for now',start:'Confirm starting',join:'Confirm joining',confirm:'Confirm the order',cancel:'Withdraw expired request',requirements:'Edit my requirements','approve-adjustment':'Approve requirement adjustment','new-task':'Start a new task'}
+      : cardLabels)[action.op];
   }
   if (!text || text.length>250) fail(400,'聊天消息需为 1 至 250 个字符。');
   if (draft?.workflow==='natural' && draft.version===2) {
@@ -144,7 +148,7 @@ async function handleNaturalMessage(req,user,body) {
   } : null;
   const promptConfig=resolveChatPrompt(state.agent,{draft:false});
   const promise=runNaturalTurn({
-    user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,
+    user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,language:body.language,
     read:()=>{ advance(); return state; },
     write:(fn)=>{
       const next=structuredClone(state);
@@ -205,6 +209,7 @@ async function handleAdminChatTrial(req,user,body) {
     messageId:randomUUID(),
     action:null,
     promptConfig,
+    language:body.language,
     read:()=>sandbox,
     write:(fn)=>{
       const next=structuredClone(sandbox);
@@ -316,6 +321,8 @@ const server = http.createServer(async(req,res)=>{
       fail(403,'请先绑定带国家或地区区号的 WhatsApp 号码。');
     advance();
     if (req.method==='GET') {
+      if (path==='/api/multi-orders')
+        return json(200,multiView(state,user,new URL(req.url,'http://localhost').searchParams.get('task')));
       if (path==='/api/my-board') return json(200,myBoard(user));
       if (path==='/api/assistant') return json(200,assistantBoard(user));
       if (path==='/api/admin') return json(200,adminAgent(state.agent));
@@ -324,6 +331,12 @@ const server = http.createServer(async(req,res)=>{
     }
     if (body) {
       switch (path) {
+        case '/api/multi-orders': {
+          const next = structuredClone(state);
+          const taskId = multiAction(next,user,body);
+          commit(next,user.id);
+          return json(200,multiView(state,user,taskId));
+        }
         case '/api/assistant': {
           await handleAssistant(req,user,body);
           return json(200,assistantBoard(user));
@@ -331,8 +344,9 @@ const server = http.createServer(async(req,res)=>{
         case '/api/admin/action': {
           const next = structuredClone(state);
           changeAgent(next.agent,body);
+          const savedProviderId = body.type==='provider-save' ? body.id || next.agent.providers.at(-1).id : undefined;
           commit(next,user.id);
-          return json(200,adminAgent(state.agent));
+          return json(200,{...adminAgent(state.agent),...(savedProviderId ? {savedProviderId} : {})});
         }
         case '/api/admin/test': return json(200,await testProvider(state.agent,body.id));
         case '/api/admin/chat-trial': return json(200,await handleAdminChatTrial(req,user,body));

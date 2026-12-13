@@ -31,6 +31,29 @@ async function run() {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       await page.locator('#language-toggle').click();
       await page.getByRole('heading',{name:'账号登录',exact:true}).waitFor();
+      if(width===390) await page.locator('#language-toggle').click();
+      const en=width===390;
+      await page.getByRole('button',{name:en?'Create account':'注册账号',exact:true}).click();
+      await page.locator('input[name=name]').fill('Planning QA '+width);
+      await page.locator('input[name=password]').fill('planning-qa-password');
+      await page.locator('input[name=whatsapp]').fill(en?'+12025550172':'+12025550171');
+      await page.getByRole('button',{name:en?'Create account and sign in':'注册并登录',exact:true}).click();
+      const say=async text=>{
+        await page.locator('#chat-input').fill(text);
+        const response=page.waitForResponse(r=>r.url().endsWith('/api/assistant')&&r.request().method()==='POST');
+        await page.locator('#chat-form button').click();
+        assert.equal((await response).status(),200);
+      };
+      await say(en?'1 cup 经典奶茶 from 暮色茶铺 at 18:30, budget at most RM12, no add-ons':'暮色茶铺 1杯经典奶茶，必须18:30，最多RM12，不加购');
+      await page.locator('#requirements-panel summary').click();
+      await page.locator('#requirements-content').getByText('RM12.00',{exact:false}).first().waitFor();
+      await say(en?'Latest pickup by 18:35':'最晚18:35');
+      await page.locator('#requirements-content').getByText('18:35',{exact:false}).first().waitFor();
+      await page.reload();
+      await page.locator('#requirements-panel summary').click();
+      await page.locator('#requirements-content').getByText('18:35',{exact:false}).first().waitFor();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.ok(await page.locator('#plan-comparison .quote-card').count());
       await page.close();
     }
     console.log('PASS latest home switches one-language Chinese/English UI and persists the choice at desktop and mobile widths.');

@@ -205,6 +205,14 @@ async function run() {
         r => r.url() === url + '/api/assistant' && r.request().method() === 'POST',
       );
       await page.locator(selector).click();
+      if(/data-card-op="(?:start|join|confirm)"/.test(selector)) {
+        const checkout=page.locator('#checkout-dialog');
+        await checkout.waitFor({state:'visible'});
+        const time=await checkout.locator('[name="time"] option').nth(1).getAttribute('value');
+        await checkout.locator('[name="time"]').selectOption(time);
+        await checkout.locator('[name="meeting"]').selectOption('merchant');
+        await checkout.locator('[data-checkout-submit]').click();
+      }
       const resp = await waitResp;
       assert.equal(resp.status(), 200);
       return resp.json();
@@ -239,13 +247,14 @@ async function run() {
     await a.locator('#menu-catalog [data-ask-item][data-shop="暮色茶铺"][data-item="经典奶茶"]').click();
     await askRespWait;
     await a.locator('#chat-thread .user-bubble').filter({hasText: '我想看看暮色茶铺的经典奶茶'}).waitFor();
-    const afterAskBubble = (await a.locator('#chat-thread .assistant-bubble p').last().innerText()).trim();
+    const afterAskBubble = (await a.locator('#chat-thread .assistant-bubble > p').last().innerText()).trim();
     assert.match(afterAskBubble, /[？?]$/, 'Assistant follow-up after clicking [data-ask-item] must end with a question');
 
     // 4. TeaDesktop specifies 18:30 & 2 cups -> receives both publish quote card and cross-store badge (.quote-badge[data-opt="cross_store"]), then starts waiting order
-    await sendChat(a, '放学后六点半拿两杯经典奶茶');
-    await a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').waitFor();
-    assert.equal(await a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').innerText(), '跨店成团');
+    const eveningRequest='放学后晚上六点半拿两杯经典奶茶';
+    await sendChat(a, eveningRequest);
+    const crossStore=a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').filter({hasText:'跨店成团'}).last();
+    await crossStore.waitFor();
     await clickCardAction(a, '#chat-thread .quote-card [data-card-op="start"]');
 
     // 5. Open '等待拼单' drawer, filter by other shop / 18:30 / 奶茶 / ready, and click [data-waiting-id] ('问问这单')
@@ -283,9 +292,14 @@ async function run() {
     assert.equal(await b.locator('#chat-thread .quote-badge[data-opt="addon_unlock"]').innerText(), '凑单划算');
 
     // TeaPhone confirms joining with the 茶冻 addon, then TeaDesktop confirms the group order!
+    const addonCard=b.locator('#chat-thread .quote-card').filter({hasText:'茶冻 × 1'}).last();
+    const addonRef=await addonCard.getAttribute('data-ref');
+    await clickCardAction(b,`#chat-thread .quote-card[data-ref="${addonRef}"] [data-card-op="approve-adjustment"]`);
     await clickCardAction(b, '#chat-thread .quote-card [data-card-op="join"]');
     await a.locator('#chat-thread .notice-bubble[data-kind="needs-confirmation"]').waitFor({timeout: 10000});
-    await clickCardAction(a, '#chat-actions [data-card-op="confirm"]');
+    await sendChat(a, '改回暮色茶铺 18:30 两杯经典奶茶。');
+    const confirmation=await clickCardAction(a, '#chat-actions [data-card-op="confirm"]');
+    assert.equal(confirmation.chat.status.state,'complete',confirmation.chat.message);
 
     // 7. Both participants automatically get #match-dialog with addon details & WhatsApp links
     const aMatch = a.getByRole('dialog', {name: '拼单配对成功'});
@@ -307,8 +321,8 @@ async function run() {
     await button(bMatch, '关闭').click();
 
     // Conversation isolation check
-    assert.ok((await a.locator('#chat-thread').innerText()).includes('放学后六点半拿两杯经典奶茶'));
-    assert.ok(!(await b.locator('#chat-thread').innerText()).includes('放学后六点半拿两杯经典奶茶'));
+    assert.ok((await a.locator('#chat-thread').innerText()).includes(eveningRequest));
+    assert.ok(!(await b.locator('#chat-thread').innerText()).includes(eveningRequest));
 
     // 8. Reload both pages -> #match-dialog pops open again with intact WhatsApp links
     await a.reload();

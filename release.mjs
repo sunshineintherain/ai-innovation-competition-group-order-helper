@@ -5,7 +5,8 @@ import {fileURLToPath} from 'node:url';
 
 const root = new URL('./', import.meta.url);
 const sources = ['server.mjs','auth.mjs','credentials.mjs','agent.mjs','agent-default.mjs','assistant.mjs','natural-assistant.mjs','optimizer.mjs',
-  'board.mjs','member-board.mjs','order-contacts.mjs','catalog.mjs','engine.mjs','intent.mjs','demo-merchant-prompt.mjs','release.mjs','launch.mjs'];
+  'board.mjs','member-board.mjs','order-contacts.mjs','catalog.mjs','engine.mjs','intent.mjs','task-planner.mjs',
+  'multi-planner.mjs','multi-orders.mjs','demo-merchant-prompt.mjs','release.mjs','launch.mjs'];
 for (const directory of ['public','fixtures']) {
   for (const file of readdirSync(new URL(directory+'/',root),{withFileTypes:true})) {
     if (file.isFile()) sources.push(directory+'/'+file.name);

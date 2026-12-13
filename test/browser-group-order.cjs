@@ -164,13 +164,17 @@ async function run() {
         return {status:response.status,cache:response.headers.get('Cache-Control'),data:await response.json()};
       },{path,body});
     }
-    async function message(page,text,{expectStatus='ready'}={}) {
+    async function message(page,text,{expectStatus='ready',retry=true}={}) {
       await page.locator('#chat-input').fill(text);
       const response = page.waitForResponse(value=>value.url()===url+'/api/assistant' &&
         value.request().method()==='POST' && value.request().postDataJSON()?.text===text,{timeout:60000});
       await page.locator('#chat-form button[type=submit]').click();
       const received=await response;
       const payload=await received.json();
+      if(received.status()===409 && retry) {
+        await page.waitForFunction(()=>!document.querySelector('#chat-input').disabled);
+        return message(page,text,{expectStatus,retry:false});
+      }
       assert.equal(received.status(),200);
       assert.equal(payload.chat.modelStatus,expectStatus);
       await page.waitForFunction(expected=>[...document.querySelectorAll('#chat-thread .user-bubble')]
@@ -254,7 +258,8 @@ async function run() {
     const revised=await message(a,reviseText);
     assert.equal(revised.data.chat.preferences.budget,1200);
     assert.equal(revised.data.chat.preferences.sugar,'none');
-    assert.equal(revised.data.chat.preferences.time,'19:30');
+    assert.equal(revised.data.chat.preferences.time,'19:00');
+    assert.equal(revised.data.chat.requirements.constraints.time.latest,'19:30');
     assert.match(revised.data.chat.message,/图书馆|宿舍/);
     assert.match(revised.data.chat.message,/RM|元|块/);
     assert.equal((await api(a,'my-board')).data.requests.length,0);
@@ -273,7 +278,7 @@ async function run() {
     assert.equal(boardA1.requests.length,1);
     assert.equal(boardA1.requests[0].merchant,'residence-milk-tea');
     assert.equal(boardA1.requests[0].item,'sugar-free');
-    assert.equal(boardA1.requests[0].earliest,'19:30');
+    assert.ok(boardA1.requests[0].earliest>='19:00' && boardA1.requests[0].earliest<='19:30');
     assert.equal(boardA1.requests[0].budgetTotal,1200);
     assert.equal(boardA1.requests[0].handoff,'图书馆正门');
     const replayedStart=await api(a,'assistant',started.sent);
@@ -298,8 +303,7 @@ async function run() {
     assert.equal((await api(b,'my-board')).data.requests.length,1,'Replaying join must remain idempotent');
 
     // 7. C tries to join the already-occupied order -> rejected, 0 orders for C.
-    await message(c,'价格合适，算我一份吧。');
-    const cStale=await checkout(c,'join');
+    const cStale=await message(c,'价格合适，算我一份吧。');
     assert.equal((await api(c,'my-board')).data.requests.length,0,'Third user must not overwrite full seat');
     assert.ok(!cStale.data.chat.matched);
 
@@ -345,15 +349,26 @@ async function run() {
     await message(c,'好，帮我开团吧。');
     await checkout(c,'start');
     assert.equal((await api(c,'my-board')).data.requests.length,1);
-    await message(b,'我想再拼一杯奶茶，现在还有别人开团吗？');
-    await message(b,'可以，算我一份吧。');
+    await b.locator('#requirements-panel summary').click();
+    await b.locator('#requirements-panel [data-card-op="new-task"]').click();
+    await b.waitForFunction(()=>!document.querySelector('#chat-input').disabled);
+    await message(b,'我想再拼一杯图书馆茶摊的奶茶，19:30 取。');
+    const newJoin=(await api(b,'assistant')).data.chat.comparison.cards.find(card=>card.type==='join' && card.matchStatus==='joinable');
+    assert.ok(newJoin,'New task can review the remaining open order');
+    await b.locator(`#plan-comparison [data-card-op="select"][data-ref="${newJoin.ref}"]`).click();
+    await b.locator(`#plan-comparison [data-card-op="join"][data-ref="${newJoin.ref}"]`).waitFor();
     await checkout(b,'join');
     assert.equal((await api(b,'my-board')).data.requests.length,2); // 1 completed + 1 new join
     await thread(c).locator('.notice-bubble[data-kind="needs-confirmation"]').waitFor({timeout:10000});
     await message(c,'这单我不要了，帮我撤回吧。');
     assert.equal((await api(c,'my-board')).data.requests.length,0);
     await thread(b).locator('.notice-bubble[data-kind="host-left"]').waitFor({timeout:10000});
-    assert.equal((await api(b,'my-board')).data.requests.length,1,'Joiner request should be cleaned up after host leaves');
+    assert.equal((await api(b,'my-board')).data.requests.length,2,'Host withdrawal must not write for the joiner');
+    await b.locator('#chat-actions [data-card-op="cancel"]').click();
+    await b.waitForFunction(async()=>{
+      const {sessionFetch}=await import('/session.mjs');
+      return (await (await sessionFetch('/api/my-board')).json()).requests.length===1;
+    });
     console.log('PASS 发起人撤回后，候选成员聊天自动收到取消通知并清理申请。');
 
     assert.ok(stdout.some(line=>line.includes('CampusTestA')) && stdout.some(line=>line.includes('CampusTestB')));

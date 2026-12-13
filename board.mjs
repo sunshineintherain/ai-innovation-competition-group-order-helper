@@ -42,7 +42,7 @@ export function view(s) {
   return {...rest,groups:s.groups.map(({terms,...g})=>g),merchants:directories[s.mode],language:process.env.CAMPUS_MODEL?'Local model configured':'Local English parser'};
 }
 export function availableMerchants(s) {
-  const used = new Map();
+  const used = new Map(Object.entries(s.multiStock?.date===s.now.slice(0,10) ? s.multiStock.units : {}));
   for (const group of s.groups.filter(g=>g.status==='complete')) {
     for (const request of s.requests.filter(r=>group.ids.includes(r.id) && r.date===s.now.slice(0,10))) {
       for (const {item, qty} of [request, ...(request.addons ?? [])]) {
@@ -53,6 +53,19 @@ export function availableMerchants(s) {
   }
   return s.directories[s.mode].map(shop=>({...shop,items:shop.items.map(item=>
     item.stock == null ? item : {...item,stock:Math.max(0,item.stock-(used.get(shop.id+'/'+item.id)??0))})}));
+}
+
+// Called only after final confirmation validated the entire suborder against
+// availableMerchants. Refresh legacy quotes against the same inventory.
+export function reserveMultiStock(s, order) {
+  if (s.multiStock?.date!==order.date) s.multiStock = {date:order.date,units:{}};
+  for (const row of order.rows) {
+    for (const {item,qty} of row.goods) {
+      const key = order.merchant+'/'+item;
+      s.multiStock.units[key] = (s.multiStock.units[key]??0)+qty;
+    }
+  }
+  refresh(s,'Rechecked stock after a multi-person suborder was confirmed.');
 }
 function refresh(s,event,invalid=new Set()){
   const old=s.groups;

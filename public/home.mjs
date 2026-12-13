@@ -3,6 +3,8 @@ import {mountAdmin} from './admin.mjs';
 import {mountAssistant,renderContacts} from './assistant-ui.mjs';
 import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
 import {installHomeLanguage} from './home-language.mjs';
+import {mountMultiOrders} from './multi-ui.mjs';
+import {intakeMultiOrder} from './multi-intake.mjs';
 
 installHomeLanguage();
 
@@ -16,6 +18,7 @@ const savingLabel = sen => sen == null ? '不适用' : rm(sen);
 const button = (name, action, style='') => `<button type="button" class="btn small ${style}" data-do="${action}">${name}</button>`;
 const option = (id, name, selected) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(name)}</option>`;
 let user, board, route, noticeTimer, boardGeneration = 0, pollBusy = false;
+let importedMultiDraft;
 
 function notify(message, error=false) {
   clearTimeout(noticeTimer);
@@ -25,6 +28,9 @@ function notify(message, error=false) {
 }
 async function api(path, body) {
   const token = sessionToken();
+  if (body && (path === 'assistant' || path === 'admin/chat-trial')) {
+    body = {...body, language: document.documentElement.lang === 'en' ? 'en' : 'zh'};
+  }
   const response = await sessionFetch('/api/' + path, body, token);
   const data = await response.json();
   if (token !== sessionToken()) throw Error('登录状态已更新，请重试。');
@@ -45,6 +51,7 @@ async function busy(trigger, task) {
 }
 function header() {
   nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a>
+    <a href="#multi-orders" ${route==='multi'?'aria-current="page"':''}>多人拼单</a>
     <a href="#orders" ${route==='board'?'aria-current="page"':''}>我的请求</a>
     <a href="#profile" ${route==='profile'?'aria-current="page"':''}>${user.whatsappBound?'个人资料':'补填 WhatsApp'}</a>` +
     (user.role === 'admin' ? `<a href="#admin" ${route==='admin'?'aria-current="page"':''}>管理后台</a><a href="/demo">目录与演示</a>` : '') : '';
@@ -105,14 +112,35 @@ function profileView() {
 async function openRoute() {
   if (!user) return authView();
   const generation = ++boardGeneration;
+  const multiRoute = location.hash.match(/^#multi-orders(?:\/([a-f0-9-]{36}))?$/i);
   route = user.role === 'admin' && location.hash === '#admin' ? 'admin' :
-    location.hash === '#orders' ? 'board' : location.hash === '#profile' ? 'profile' : 'assistant';
+    multiRoute ? 'multi' : location.hash === '#orders' ? 'board' : location.hash === '#profile' ? 'profile' : 'assistant';
   header();
   if (route==='profile') return profileView();
   main.innerHTML = '<p class="loading">正在读取…</p>';
+  if (route==='multi') {
+    let data;
+    try { data=await api('multi-orders'+(multiRoute[1]?'?task='+multiRoute[1]:'')); }
+    catch (error) {
+      if (error.message!=='multi_not_found') throw error;
+      data=await api('multi-orders');
+    }
+    if (generation===boardGeneration) {
+      mountMultiOrders(main,{api,esc,rm,data,imported:importedMultiDraft,isCurrent:()=>boardGeneration===generation});
+      importedMultiDraft=undefined;
+    }
+    return;
+  }
   if (route==='assistant') {
     const data=await api('assistant');
-    if (generation===boardGeneration) mountAssistant(main,{api,esc,rm,data,isCurrent:()=>boardGeneration===generation});
+    function handoffMulti(text) {
+      const draft=intakeMultiOrder(text,document.documentElement.lang==='en');
+      if (!draft) return false;
+      importedMultiDraft=draft;
+      location.hash='#multi-orders';
+      return true;
+    }
+    if (generation===boardGeneration) mountAssistant(main,{api,esc,rm,data,handoffMulti,isCurrent:()=>boardGeneration===generation});
     return;
   }
   const data = await api('my-board');
@@ -132,7 +160,7 @@ function restaurantOptions(merchants, selected) {
   }).join('');
 }
 function boardView() {
-  main.innerHTML = `<div class="page-head"><h1>我的拼单</h1></div><div class="home-grid">
+  main.innerHTML = `<div class="page-head"><h1>我的拼单</h1><a class="btn small" href="#multi-orders">查看多人订单</a></div><div class="home-grid">
   <section class="panel" id="composer"><h2>发布需求</h2><form class="stack" id="intent-form">
   <label>选择餐厅<select name="merchant" required>${restaurantOptions(board.merchants)}</select></label>
   <small id="restaurant-count"></small>
