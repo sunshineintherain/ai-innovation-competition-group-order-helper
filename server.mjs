@@ -1,3 +1,4 @@
+import {competitionHandler} from './competition-node.mjs';
 import http from 'node:http';
 import {buildId} from './release.mjs';
 import {randomBytes, randomUUID} from 'node:crypto';
@@ -74,8 +75,9 @@ function startSession(req, account) {
   return {user,token};
 }
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp'};
-const staticFiles = new Map([['/','public/home.html'],['/demo','public/index.html']]);
-for (const name of ['app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp'])
+const judge=competitionHandler(store+'.competition');
+const staticFiles = new Map([['/','public/home.html'],['/admin-demo','public/index.html'],['/demo','public/competition.html'],['/competition','public/competition.html']]);
+for (const name of ['competition.css','competition.mjs','app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
@@ -256,6 +258,7 @@ const server = http.createServer(async(req,res)=>{
   try {
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '')) fail(403,'请使用本机地址。');
     const path = new URL(req.url,'http://localhost').pathname;
+    if(path==='/api/competition') return await judge(req,res);
     let user = currentUser(req);
     if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'http://'+req.headers.host)
       fail(403,'请从本机网站提交。');
@@ -266,7 +269,7 @@ const server = http.createServer(async(req,res)=>{
       const file = staticFiles.get(path);
       const data = readFileSync(resolve(root,file));
       const headers = {'Content-Type':types[extname(file)]+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
-      if (path==='/' || path==='/demo') headers['Content-Security-Policy'] = "script-src 'self'; object-src 'none'; base-uri 'none'";
+      if (extname(file)==='.html') headers['Content-Security-Policy'] = "script-src 'self'; object-src 'none'; base-uri 'none'";
       res.writeHead(200,headers);
       res.end(data);
       return;

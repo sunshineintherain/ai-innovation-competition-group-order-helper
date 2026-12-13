@@ -1,6 +1,9 @@
 import {checkoutDelivery, deliveryClassOf} from './public/order-checkout.mjs';
 import {randomInt, randomUUID} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import groupMenus from './fixtures/group-demos.json' with {type:'json'};
+import extraMenus from './fixtures/enriched-demos.json' with {type:'json'};
+import teaMenus from './fixtures/tea-demos.json' with {type:'json'};
+import sampleMenu from './fixtures/demo.json' with {type:'json'};
 import {validateCatalog} from './catalog.mjs';
 import {evaluate} from './engine.mjs';
 import {aliases} from './intent.mjs';
@@ -17,9 +20,8 @@ function demoMerchant(raw) {
   if(!merchant) throw Error('Invalid demo fixture: '+JSON.stringify(issues));
   return merchant;
 }
-const groupDemos = ['group-demos','enriched-demos'].flatMap(file=>
-  JSON.parse(readFileSync(new URL('./fixtures/'+file+'.json',import.meta.url))).map(demoMerchant));
-const teaDemos = JSON.parse(readFileSync(new URL('./fixtures/tea-demos.json',import.meta.url))).map(demoMerchant);
+const groupDemos = [...groupMenus,...extraMenus].map(demoMerchant);
+const teaDemos = teaMenus.map(demoMerchant);
 export function addGroupDemos(s, live = s.directories.live, {member = false} = {}) {
   const fixtures = member ? [...groupDemos,...teaDemos] : groupDemos;
   let changed = false;
@@ -36,7 +38,7 @@ export function addGroupDemos(s, live = s.directories.live, {member = false} = {
   return changed;
 }
 export function seed(previous) {
-  const merchant=demoMerchant(JSON.parse(readFileSync(new URL('./fixtures/demo.json',import.meta.url))));
+  const merchant=demoMerchant(structuredClone(sampleMenu));
   const base={merchant:merchant.id,qty:1,point:merchant.point,date:'2026-12-01',minSaving:0};
   const s={mode:'demo',now:demoNow,directories:{demo:[merchant],live:previous?.directories.live||[]},requests:[{...base,id:'a',alias:'Aster',item:'lunch',earliest:'12:20',latest:'12:50'},{...base,id:'b',alias:'Birch',item:'bowl',earliest:'12:35',latest:'13:00'}],groups:[],waiting:{},activity:[],version:randomUUID()};
   addGroupDemos(s);

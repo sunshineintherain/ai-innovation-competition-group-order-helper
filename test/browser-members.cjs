@@ -40,7 +40,7 @@ async function openDemo(page, url, admin) {
     const {setSessionToken} = await import('/session.mjs');
     setSessionToken(token);
   },token);
-  await page.goto(url+'/demo');
+  await page.goto(url+'/admin-demo');
 }
 
 function pageApi(page,path,body) {
