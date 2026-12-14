@@ -12,6 +12,38 @@ export function renderContacts(contacts, esc) {
 const WELCOME_TEXT = '嗨！我是你的校园拼单搭子 ✦ 不管是想喝杯奶茶回血、找人平摊配送费，还是凑满减白拿小食，直接跟我聊就行！今天想吃点或喝点什么呀？';
 const WELCOME_EN = 'Hi! I can help you find a group order, split delivery fees, or make the most of a deal. What would you like to eat or drink today?';
 
+const CHANGE_TEXT = {
+  zh: {
+    title: '方案有变化',
+    happened: '发生了什么',
+    previous: '原方案',
+    next: '新方案',
+    stayed: '没变的',
+    changed: '变的是',
+    nextActions: '接下来可以',
+    fields: {
+      store: '店铺', product: '商品', quantity: '数量', pickup: '取货',
+      total: '合计花费', savings: '省下', matchStatus: '匹配状态',
+    },
+  },
+  en: {
+    title: 'Plan updated',
+    happened: 'What happened',
+    previous: 'Previous plan',
+    next: 'New plan',
+    stayed: 'What stayed the same',
+    changed: 'What changed',
+    nextActions: 'What you can do next',
+    fields: {
+      store: 'Store', product: 'Product', quantity: 'Quantity', pickup: 'Pickup',
+      total: 'Total cost', savings: 'Savings', matchStatus: 'Match status',
+    },
+  },
+};
+
+const CHANGE_FIELDS = ['store', 'product', 'quantity', 'pickup', 'total', 'savings', 'matchStatus'];
+const CHANGE_MONEY = new Set(['total', 'savings']);
+
 const STARTER_PROMPTS = [
   {text: '想喝杯奶茶，帮我看看怎么拼最省钱', hint: '分步沟通口味、预算与取餐时间'},
   {text: '今晚有没有人正在等奶茶拼单？', hint: '实时寻拼与跨时段、跨店对比'},
@@ -322,8 +354,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     return `<dl class="decision-metrics">${moneyRow('单点价格','Solo price',decision.soloPrice)}${moneyRow('拼单价格','Group price',decision.groupPrice)}${moneyRow('你可节省','Your savings',decision.savings)}<div><dt>${say('额外等待','Additional waiting')}</dt><dd>${esc(waiting)}</dd></div><div><dt>${say('匹配状态','Matching status')}</dt><dd>${esc(matchLabel(decision.matchingStatus))}</dd></div></dl>`;
   }
 
-  function renderCard(card, interactive, pendingRef, comparison=false) {
+  function renderCard(card, interactive, pendingRef, comparison=false, invalidated=null) {
     const isJoin = card.type === 'join';
+    const expired = !!invalidated?.has(card.ref);
     const priceLine = isJoin
       ? `预计实付 <strong>${rm(card.pay)}</strong>${card.soloPay != null && card.soloPay > card.pay ? ` <span class="quote-solo">（单点 ${rm(card.soloPay)}）</span>` : ''}`
       : `单人上限 <strong>${rm(card.pay)}</strong>${card.estimate != null ? ` · 两人估算约 <strong>${rm(card.estimate)}</strong>` : ''}`;
@@ -334,15 +367,18 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       card.appliedOffer ? `<span class="offer-pill small-pill">已享 ${esc(card.appliedOffer)}</span>` : '',
       card.saving > 0 && !(comparison && card.decision) ? `<span class="quote-saving">立省 ${rm(card.saving)}</span>` : '',
       card.overBudget ? '<span class="quote-overbudget">超出预算</span>' : '',
+      expired ? '<span class="quote-expired">已失效 / No longer available</span>' : '',
     ].filter(Boolean).join('');
     const isPending = pendingRef === card.ref;
-    const controls = !card.ref ? '' : card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}</small>` : interactive && card.matchStatus==='approval_required'
+    const controls = !card.ref ? '' : card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}${card.invalidReason ? ' · '+esc(card.invalidReason) : ''}</small>` : interactive && card.matchStatus==='approval_required'
       ? `<button type="button" class="btn small" data-card-op="approve-adjustment" data-ref="${esc(card.ref)}">${say('允许这些调整并重新报价','Allow these changes and requote')}</button>` : interactive
       ? (isPending
         ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin?say('确认加入','Confirm join'):say('确认发起','Confirm start')}</button><button type="button" class="btn small" data-card-op="hold">${say('先不办','Not now')}</button></div>`
         : `<div class="quote-actions"><button type="button" class="btn small" data-card-op="select" data-ref="${esc(card.ref)}">${say('核对这个','Review this option')}</button></div>`)
       : '';
-    return `<div class="quote-card" data-ref="${esc(card.ref)}">` +
+    const metaParts = [card.time, card.point].filter(Boolean).map(part => esc(part));
+    const metaHtml = metaParts.concat(priceLine).join(' · ');
+    return `<div class="quote-card${expired ? ' is-expired' : ''}" data-ref="${esc(card.ref)}">` +
       `<div class="quote-head"><b>${esc(card.store)}</b><span>${esc(card.product)} × ${esc(card.quantity)}</span>` +
       `${card.optBadge ? `<span class="quote-badge" data-opt="${esc(card.optKind || '')}">${esc(card.optBadge)}</span>` : ''}` +
       `${card.mode === 'demo' ? `<small>${say('演示','Demo')}</small>` : ''}</div>` +
@@ -443,6 +479,66 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     box.hidden=false;
     for(const button of box.querySelectorAll('button'))button.disabled=busy;
   }
+  function renderChangeCard(entry, pendingRef, invalidated) {
+    const change = entry.change ?? {};
+    const language = (change.language ?? change.summary?.language) === 'zh' ? 'zh' : 'en';
+    const copy = CHANGE_TEXT[language];
+    const previous = change.previousPlan ?? null;
+    const next = change.newPlan ?? null;
+    const whatHappened = change.whatHappened ?? change.summary?.whatHappened ?? entry.text ?? '';
+    const money = (field, value) => {
+      if (value == null || value === '') return '—';
+      if (CHANGE_MONEY.has(field)) {
+        if (typeof value === 'number') return rm(value);
+        if (/^\d+$/.test(String(value).trim())) return rm(Number(value));
+      }
+      return esc(String(value));
+    };
+    const planValue = (plan, field) => money(field, plan ? plan[field] : null);
+    const planList = plan => `<dl class="change-plan-list">${CHANGE_FIELDS.map(field =>
+      `<div class="change-plan-row"><dt>${esc(copy.fields[field])}</dt><dd>${planValue(plan, field)}</dd></div>`).join('')}</dl>`;
+    const stayed = (change.whatStayedTheSame ?? []).map(entry =>
+      `<li><span>${esc(entry.label ?? entry.field ?? '')}</span><b>${esc(entry.value == null ? '—' : String(entry.value))}</b></li>`).join('');
+    const changed = (change.whatChanged ?? []).map(entry =>
+      `<li><span>${esc(entry.label ?? entry.field ?? '')}</span><b>${money(entry.field, entry.before)} → ${money(entry.field, entry.after)}</b></li>`).join('');
+    const actions = (change.nextActions ?? []).map(action => {
+      const kind = action.kind ?? action.id ?? '';
+      if (kind === 'confirm_new_plan')
+        return `<button type="button" class="btn small solid" data-change-action="confirm_new_plan" data-ref="${esc(next?.ref ?? '')}">${esc(action.label ?? '')}</button>`;
+      if (kind === 'wait')
+        return `<button type="button" class="btn small" data-card-op="hold">${esc(action.label ?? '')}</button>`;
+      return `<button type="button" class="btn small" data-change-action="${esc(kind)}">${esc(action.label ?? '')}</button>`;
+    }).join('');
+    const optionCards = (change.options ?? []).map(option => {
+      const pickup = String(option.pickup ?? '');
+      const [time, point] = pickup.includes(' @ ') ? pickup.split(' @ ') : [pickup, ''];
+      return renderCard({
+        ref: option.ref,
+        store: option.store,
+        product: option.product,
+        quantity: option.quantity,
+        time,
+        point,
+        pay: option.pay,
+        soloPay: option.soloPay,
+        saving: option.savings ?? 0,
+        type: option.type === 'join' ? 'join' : 'publish',
+        reason: option.matchStatus ?? '',
+      }, true, option.ref === next?.ref ? option.ref : pendingRef, false, invalidated);
+    }).join('');
+    return `<div class="bubble change-bubble" data-change="${esc(change.id ?? '')}">
+      <h4 class="change-title">${esc(copy.title)}</h4>
+      <section class="change-block"><h5>${esc(copy.happened)}</h5><p>${esc(whatHappened)}</p></section>
+      <div class="change-plans">
+        <section class="change-plan"><h5>${esc(copy.previous)}</h5>${planList(previous)}</section>
+        <section class="change-plan"><h5>${esc(copy.next)}</h5>${planList(next)}</section>
+      </div>
+      ${stayed ? `<section class="change-block"><h5>${esc(copy.stayed)}</h5><ul class="change-list">${stayed}</ul></section>` : ''}
+      ${changed ? `<section class="change-block"><h5>${esc(copy.changed)}</h5><ul class="change-list">${changed}</ul></section>` : ''}
+      ${actions ? `<section class="change-block"><h5>${esc(copy.nextActions)}</h5><div class="change-actions">${actions}</div></section>` : ''}
+      ${optionCards ? `<div class="quote-list">${optionCards}</div>` : ''}
+    </div>`;
+  }
 
   function render() {
     renderCatalog();
@@ -453,6 +549,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     const entries = chat?.history ?? [];
     const lastAssistantIndex = entries.reduce((last, entry, index) => entry.role === 'assistant' ? index : last, -1);
     const pendingRef = chat?.pending?.ref;
+    const invalidated = new Set(chat?.invalidatedRefs ?? []);
 
     const html = entries.length
       ? entries.map((entry, index) => {
@@ -463,7 +560,8 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
               : '';
             return `<div class="bubble notice-bubble" data-kind="${esc(entry.kind ?? '')}">${esc(english ? entry.textEn ?? entry.text : entry.text)}${openBtn}</div>`;
           }
-          const cards = (entry.cards ?? []).map(card => renderCard(card, index === lastAssistantIndex, pendingRef)).join('');
+          if (entry.role === 'change') return renderChangeCard(entry, pendingRef, invalidated);
+          const cards = (entry.cards ?? []).map(card => renderCard(card, index === lastAssistantIndex && !chat?.matched, pendingRef, false, invalidated)).join('');
           return `<div class="bubble assistant-bubble"><p>${esc(entry.text)}</p>${cards ? `<div class="quote-list">${cards}</div>` : ''}</div>`;
         }).join('')
       : `<div class="bubble assistant-bubble"><p>${esc(say(WELCOME_TEXT,WELCOME_EN))}</p></div>`;
@@ -473,6 +571,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       thread.dataset.content = html;
       thread.scrollTop = thread.scrollHeight;
     }
+    // 失效报价的按钮要一直禁用，不能被这句「忙碌时禁用全部按钮」重新打开。
     thread.querySelectorAll('button').forEach(button => { button.disabled = busy; });
 
     let buttons = '';
@@ -735,6 +834,13 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   function onCardClick(event) {
     if (event.target.closest('[data-open-latest-match]') && data.matches?.length) {
       openMatch(data.matches.at(-1).key);
+      return true;
+    }
+    const changeBtn = event.target.closest('[data-change-action="confirm_new_plan"]');
+    if (changeBtn) {
+      const bubble = changeBtn.closest('.change-bubble');
+      const target = bubble?.querySelector('.quote-card button[data-card-op]:not([disabled])');
+      if (target) target.click();
       return true;
     }
     const opBtn = event.target.closest('[data-card-op]');

@@ -144,6 +144,7 @@ async function run() {
   await once(mock, 'listening');
 
   const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: require('node:path').resolve(__dirname, '..'),
     windowsHide: true,
     env: {...process.env, PORT: '0', CAMPUS_STATE: stateFile},
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -264,6 +265,8 @@ async function run() {
     await sendChat(a, eveningRequest);
     const crossStore=a.locator('#chat-thread .quote-badge[data-opt="cross_store"]').filter({hasText:'跨店成团'}).last();
     await crossStore.waitFor();
+    // 线程里可能已经累积了多个跨店徽章，这里只断言最新出现的那一枚。
+    assert.equal(await crossStore.innerText(), '跨店成团');
     await clickCardAction(a, '#chat-thread .quote-card [data-card-op="start"]');
 
     // 5. Open '等待拼单' drawer, filter by other shop / 18:30 / 奶茶 / ready, and click [data-waiting-id] ('问问这单')

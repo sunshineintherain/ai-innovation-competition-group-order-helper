@@ -1,0 +1,74 @@
+[
+  {
+    "id": "courtyard-tea-house",
+    "name": "Courtyard Tea House",
+    "demo": true,
+    "point": "Courtyard Tea House counter",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 10,
+    "fee": 300,
+    "pickupSlots": ["18:30", "19:00"],
+    "items": [
+      {"id": "oolong-milk-tea", "name": "Oolong Milk Tea", "price": 650, "stock": 40, "category": "Milk Tea"},
+      {"id": "jasmine-milk-tea", "name": "Jasmine Milk Tea", "price": 700, "stock": 40, "category": "Milk Tea"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "library-milk-tea-stall",
+    "name": "Library Milk Tea Stall",
+    "demo": true,
+    "point": "Library entrance stall",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 10,
+    "fee": 200,
+    "pickupSlots": ["19:00", "19:30"],
+    "items": [
+      {"id": "classic-milk-tea", "name": "Classic Milk Tea", "price": 700, "stock": 30, "category": "Milk Tea"},
+      {"id": "sugar-free-red-tea", "name": "Sugar Free Red Tea", "price": 750, "stock": 30, "category": "Milk Tea"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "dorm-milk-tea-stall",
+    "name": "Dorm Milk Tea Stall",
+    "demo": true,
+    "point": "Dorm service counter",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 10,
+    "fee": 200,
+    "pickupSlots": ["19:00", "19:30"],
+    "items": [
+      {"id": "roasted-milk-tea", "name": "Roasted Milk Tea", "price": 800, "stock": 30, "category": "Milk Tea"},
+      {"id": "sugar-free-jasmine-milk-tea", "name": "Sugar Free Jasmine Milk Tea", "price": 850, "stock": 30, "category": "Milk Tea"},
+      {"id": "milk-tea-jelly", "name": "Milk Tea Jelly", "price": 200, "stock": 30, "category": "Snack"}
+    ],
+    "offers": []
+  },
+  {
+    "id": "evening-tea-house",
+    "name": "Evening Tea House",
+    "demo": true,
+    "point": "Evening Tea House counter",
+    "open": "12:00",
+    "close": "20:00",
+    "cutoff": "19:30",
+    "prep": 15,
+    "fee": 0,
+    "minimumSubtotal": 2000,
+    "pickupSlots": ["18:00", "18:30", "19:00"],
+    "items": [
+      {"id": "classic-milk-tea", "name": "Classic Milk Tea", "price": 600, "stock": 60, "category": "Milk Tea"},
+      {"id": "milk-tea-jelly", "name": "Milk Tea Jelly", "price": 200, "stock": 30, "category": "Snack"}
+    ],
+    "offers": [
+      {"id": "evening-five-off-twenty", "name": "RM5 off RM20", "scope": "group", "thresholdBasis": "eligible-subtotal", "threshold": 2000, "discount": 500, "cap": 500, "eligible": ["classic-milk-tea"], "start": "2026-12-01T12:00", "end": "2026-12-01T20:00", "stack": false}
+    ]
+  }
+]

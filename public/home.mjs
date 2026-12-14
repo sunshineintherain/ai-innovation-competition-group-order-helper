@@ -1,6 +1,7 @@
 import {deliveryFields, deliveryLabel, formDelivery, timeChoices} from './order-checkout.mjs';
 import {mountAdmin} from './admin.mjs';
 import {mountAssistant,renderContacts} from './assistant-ui.mjs';
+import {mountDemoConsole} from './demo-console.mjs';
 import {sessionFetch, sessionToken, setSessionToken} from './session.mjs';
 import {installHomeLanguage} from './home-language.mjs';
 import {mountMultiOrders} from './multi-ui.mjs';
@@ -19,6 +20,29 @@ const button = (name, action, style='') => `<button type="button" class="btn sma
 const option = (id, name, selected) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(name)}</option>`;
 let user, board, route, noticeTimer, boardGeneration = 0, pollBusy = false;
 let importedMultiDraft;
+let demoHost = null, demoStarted = false;
+
+/* 竞赛演示模式：把「场景控制台」挂在主内容之后，评委点开即可操作。 */
+async function ensureDemoConsole() {
+  if (demoStarted) return;
+  demoStarted = true;
+  if (!demoHost) {
+    demoHost = document.createElement('div');
+    demoHost.id = 'demo-console-host';
+    demoHost.className = 'shell';
+    main.parentElement.insertBefore(demoHost, main.nextSibling);
+  }
+  try {
+    await mountDemoConsole(demoHost, {api, esc, rm, onChanged: refreshViews});
+  } catch (error) {
+    demoHost.replaceChildren();
+  }
+}
+
+/* 场景事件之后，重新拉取看板与助手视图，让变化卡片立刻出现在对话里。 */
+async function refreshViews() {
+  if (route === 'board' || route === 'assistant') await openRoute();
+}
 
 function notify(message, error=false) {
   clearTimeout(noticeTimer);
@@ -40,7 +64,7 @@ async function api(path, body) {
       user = null;
       authView();
     }
-    throw Object.assign(Error(data.error || '请求未完成，请重试。'), {serviceDate:data.serviceDate});
+    throw Object.assign(Error(data.error || '请求未完成，请重试。'), {serviceDate:data.serviceDate, reason:data.reason});
   }
   return data;
 }
@@ -62,6 +86,8 @@ account.onclick = e => {
     await api('logout', {});
     setSessionToken(null);
     user = null;
+    demoStarted = false;
+    if (demoHost) demoHost.replaceChildren();
     history.replaceState(null,'',location.pathname);
     authView();
   });
@@ -150,6 +176,7 @@ async function openRoute() {
       return true;
     }
     if (generation===boardGeneration) mountAssistant(main,{api,esc,rm,data,handoffMulti,isCurrent:()=>boardGeneration===generation});
+    await ensureDemoConsole();
     return;
   }
   const data = await api('my-board');
@@ -159,6 +186,7 @@ async function openRoute() {
     const admin = await api('admin');
     if (generation === boardGeneration) mountAdmin(main,{api,esc,notify,busy,button,option,board,admin,isCurrent:()=>boardGeneration===generation});
   } else boardView();
+  await ensureDemoConsole();
 }
 function menu(id) { return board.merchants.find(m => m.id === id); }
 function clock(shop) { return shop.demo && board.demoNow ? board.demoNow : board.now; }
