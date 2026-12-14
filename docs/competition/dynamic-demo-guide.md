@@ -50,11 +50,17 @@ node server.mjs                # prints http://127.0.0.1:<port>
 | 4 | 0:50 | Participant | Type: `No add-ons please, I do not want to buy extra stuff.` | The agent stops pushing add-ons. The refusal is stored as a hard preference and is honoured by every later re-plan. |
 | 5 | 1:00 | Participant | Type: `It has to be 6:30 PM exactly, nothing later.` | The pickup window is now exactly 18:30. A later re-plan may not quietly offer 19:00. |
 | 6 | 1:10 | Presenter | Event **New partner joins waiting list** → Courtyard Tea House / Oolong Milk Tea / 18:30. | A real waiting request is created in the space (normal business rules: slot must exist, stock must exist). |
-| 7 | 1:20 | Participant | Type: `Is anyone waiting for the same thing?` → click the **join** card. | A *join* quote appears: **RM8.00** (delivery split two ways), and the group forms. |
+| 7 | 1:20 | Participant | Type: `Is anyone waiting for the same thing?` → click the **join** card. | A *join* quote appears: **RM8.00** (delivery split two ways). The confirmation panel asks for the dorm building and whether you can collect at the gate — choose **LY1** and *Yes*. Then the group forms. |
 | 8 | 1:45 | Presenter | Event **Partner leaves** → the partner. | 🔥 The participant's chat gets a **Plan updated** card: *what happened*, *previous plan* (RM8.00, joining an existing group) → *new plan* (RM9.50, waiting for partners), *what stayed the same* (budget RM12.00, 18:30, no add-ons), *what changed* (Total cost 800 → 950, Pickup/Match status), *what you can do next*. The old card is marked **expired** and can no longer be submitted. |
 | 9 | 2:10 | Presenter | Event **Product sold out** → Courtyard Tea House / Jasmine Milk Tea. | Another re-plan; the sold-out item disappears from the options. The catalogue really shows `stock: 0`. |
 | 10 | 2:30 | Presenter | Event **New partner joins waiting list** → again. | The plan improves again to a partner-backed option (RM8.00) — recomputed from the current board. |
-| 11 | 2:45 | Participant | Type: `Yes, join that one.` → confirm. | The order is created. The partner confirms → the group completes and *查看订单详情* shows the partner's WhatsApp. |
+| 11 | 2:45 | Participant | Type: `Yes, join that one.` → confirm → pick **LY1** in the confirmation panel. | The order is created. The partner confirms → the group completes and *View order details* shows the partner's WhatsApp. |
+
+> **The confirmation panel.** Every order needs a dorm building and a
+> "will you collect at the gate?" answer before it can be written — matching only happens
+> inside one building. The demo space puts everybody in **LY1**, and the partner created by
+> the *New partner joins waiting list* event lives in the same building, so choosing LY1
+> (and *Yes*) is all the presenter has to do. Nothing is auto-filled.
 
 **Narrative line for the presenter:** *"The agent did not guess. It kept the user's
 budget, the exact pickup minute and the refusal of add-ons, threw away the dead
@@ -161,7 +167,7 @@ controls.
 ## 9. Check the demo before you present it
 
 ```bash
-node --test test/*.test.mjs                      # 100 unit tests
+node --test test/*.test.mjs                      # 157 unit tests
 CAMPUS_BROWSER_HEADLESS=1 node test/browser-scenario.cjs   # real browser end-to-end
 node .agents/skills/campus-e2e-regression/scripts/pre-delivery-audit.mjs
 node .agents/skills/campus-agent-eval/scripts/evaluate-agent-quality.mjs

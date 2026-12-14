@@ -442,15 +442,21 @@ function notice(draft, kind, text, textEn) {
   draft.revision++;
 }
 
-export function syncNatural(state, actorId) {
+/**
+ * 同步所有对话草稿：进度通知、方案重算。
+ * scopeFor 让调用方按人给出「这个人能看到的状态视图」——
+ * 演示空间里的同学必须按空间看板重算，否则会被正式看板的方案覆盖。
+ */
+export function syncNatural(state, actorId, scopeFor = null) {
   for (const [userId, draft] of Object.entries(state.assistant ?? {})) {
     if (draft?.workflow !== 'natural' || draft.version !== 2) continue;
-    let status = orderStatus(state, userId, draft.orderId);
+    const scope = scopeFor ? scopeFor(state, userId) : state;
+    let status = orderStatus(scope, userId, draft.orderId);
     const before = draft.watch?.state ?? draft.watch?.sig?.split('|')[0] ?? 'none';
     const sig = signature(status);
     if (draft.task && status.state !== 'complete') {
       const user=state.accounts?.find(a=>a.id===userId)??{id:userId,name:'同学'};
-      refreshTaskPlan(state,user,draft,{cause:before!==status.state?'partner_changed':'catalog_or_quote_changed'});
+      refreshTaskPlan(scope,user,draft,{cause:before!==status.state?'partner_changed':'catalog_or_quote_changed'});
     }
     if (draft.watch?.sig === sig) continue;
     const mine = userId === actorId;

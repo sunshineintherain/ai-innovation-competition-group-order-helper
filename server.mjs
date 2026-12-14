@@ -45,7 +45,7 @@ state.spaces ??= {};
 state.spaceMembers ??= {};
 function commit(next, actorId) {
   reconcileMultiOrders(next);
-  syncNatural(next, actorId);
+  syncNatural(next, actorId, scopeForUser);
   writeFileSync(store + '.tmp', JSON.stringify(next), {mode:0o600});
   renameSync(store + '.tmp', store);
   state = next;
@@ -76,6 +76,13 @@ function latestSpace() {
 function scopedFor(user) {
   const space = spaceFor(user);
   return space ? (scopedState(state, space.id) ?? state) : state;
+}
+// 每个人按「自己能看到的看板」同步：演示空间里的同学用空间看板，其余人用正式看板。
+// 少了这一步，方案重算会拿正式看板覆盖掉演示空间里的方案。
+function scopeForUser(current, userId) {
+  const spaceId = current.spaceMembers?.[userId];
+  if (!spaceId) return current;
+  return scopedState(current, spaceId) ?? current;
 }
 function scopedCommit(user, fn) {
   const space = spaceFor(user);

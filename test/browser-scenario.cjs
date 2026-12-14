@@ -231,11 +231,11 @@ async function run() {
     assert.match(nextPlan, /RM/, '新方案要带真实金额：' + nextPlan);
     assert.doesNotMatch(nextPlan, /Oolong Milk Tea/, '涨价超预算后新方案不能还是原来那款：' + nextPlan);
 
-    // 旧报价卡必须失效、不可提交。
-    const expired = student.locator('.quote-card.is-expired');
+    // 旧报价卡必须失效、不可提交（失效卡只留提示，不再给一键提交的按钮）。
+    const expired = student.locator('.quote-card', {hasText: '已失效'});
     assert.ok(await expired.count() >= 1, '旧的报价卡要标记失效');
-    const expiredButton = expired.first().locator('button[data-card-op]').first();
-    assert.equal(await expiredButton.isDisabled(), true, '失效报价不能一键提交');
+    assert.equal(await expired.first().locator('button[data-card-op]').count(), 0,
+      '失效报价不能再给一键提交的按钮');
 
     // 变化卡片里的新方案仍然可提交（需要用户自己点）。
     const freshButton = changeBubble.locator('.quote-card button[data-card-op]:not([disabled])');
