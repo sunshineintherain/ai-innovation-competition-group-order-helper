@@ -9,10 +9,10 @@
 <link rel="stylesheet" href="/competition.css">
 </head>
 <body>
-<header><div class="shell bar"><strong><span class="star" aria-hidden="true">✦</span> Competition Demo</strong>
-<nav><a href="/" id="home">Return to Home</a><button id="language">中文</button></nav></div></header>
+<header><div class="shell bar"><strong class="brand"><span class="star" aria-hidden="true">✦</span> <span id="brand-title">Competition Demo</span></strong>
+<nav><a href="/" id="home">Return to Home</a><button id="language" type="button">中文</button></nav></div></header>
 <main class="shell">
-<p id="notice" role="alert" hidden></p>
+<div id="notice" role="alert" aria-atomic="true" hidden></div>
 <div id="workspace"><p role="status">Opening your private demo…</p></div>
 </main>
 <script type="module" src="/competition.mjs"></script>

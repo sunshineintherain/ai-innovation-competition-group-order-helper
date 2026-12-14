@@ -1492,6 +1492,8 @@ export async function runNaturalTurn({
 
   // 1. Ensure conversation is in natural v2 format.
   onProgress('understanding','started');
+  if (!alive()) throw Object.assign(Error('Your session expired. Please sign in again.'), {status: 401});
+
   write(next => {
     const {draft} = ensureDraft(next, user);
     const previousPending=draft.pending;
@@ -1950,6 +1952,7 @@ export async function runNaturalTurn({
         messages,
         last ? agentTools.filter(tool => tool.function.name === 'reply_to_user') : agentTools,
       );
+      if (!alive()) throw Object.assign(Error('Your session expired. Please sign in again.'), {status: 401});
       trace.model = result.model;
       if (!result.toolCalls.length) {
         if (result.content.trim()) {
@@ -2209,6 +2212,8 @@ export async function runNaturalTurn({
     action,
     promptConfig,
   });
+
+  if (!alive()) throw Object.assign(Error('Your session expired. Please sign in again.'), {status: 401});
 
   write(next => {
     const draft = next.assistant[user.id];

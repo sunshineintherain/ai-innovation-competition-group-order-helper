@@ -1,12 +1,14 @@
 const key = 'campus_tab_session';
 
 export function sessionToken() {
-  return sessionStorage.getItem(key);
+  try { return sessionStorage.getItem(key); } catch { return null; }
 }
 
 export function setSessionToken(token) {
-  if (token) sessionStorage.setItem(key, token);
-  else sessionStorage.removeItem(key);
+  try {
+    if (token) sessionStorage.setItem(key, token);
+    else sessionStorage.removeItem(key);
+  } catch {}
 }
 
 export function sessionFetch(path, body, token = sessionToken()) {

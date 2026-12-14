@@ -46,32 +46,50 @@ async function refreshViews() {
 
 function notify(message, error=false) {
   clearTimeout(noticeTimer);
+  notice.setAttribute('role', error ? 'alert' : 'status');
   notice.textContent = message;
   notice.className = error ? 'show error' : 'show';
   noticeTimer = setTimeout(() => notice.className = '', error ? 9000 : 4000);
+}
+function showLoadError(message, retry) {
+  main.innerHTML = `<section class="panel" role="alert"><h2>无法读取页面</h2><p>${esc(message)}</p><button type="button" class="btn solid" data-retry-load>重试</button></section>`;
+  main.querySelector('[data-retry-load]').onclick = () => retry().catch(err => {
+    notify(err.message, true);
+    showLoadError(err.message, retry);
+  });
 }
 async function api(path, body) {
   const token = sessionToken();
   if (body && (path === 'assistant' || path === 'admin/chat-trial')) {
     body = {...body, language: document.documentElement.lang === 'en' ? 'en' : 'zh'};
   }
-  const response = await sessionFetch('/api/' + path, body, token);
-  const data = await response.json();
-  if (token !== sessionToken()) throw Error('登录状态已更新，请重试。');
+  let response;
+  try {
+    response = await sessionFetch('/api/' + path, body, token);
+  } catch {
+    throw Object.assign(Error('无法连接服务，请检查网络后重试。'), {status: 0});
+  }
+  const data = await response.json().catch(() => null);
+  if (token !== sessionToken()) throw Object.assign(Error('登录状态已更新，请重试。'), {status: 409});
   if (!response.ok) {
     if (response.status === 401 && user && path !== 'login' && path !== 'register') {
       setSessionToken(null);
       user = null;
+      demoStarted = false;
+      if (demoHost) demoHost.replaceChildren();
       authView();
+      notify('登录已过期，请重新登录。', true);
     }
-    throw Object.assign(Error(data.error || '请求未完成，请重试。'), {serviceDate:data.serviceDate, reason:data.reason});
+    const fallback = response.status >= 500 ? '服务暂时不可用，请稍后重试。' : '请求未完成，请重试。';
+    throw Object.assign(Error(data?.error || fallback), {status: response.status, serviceDate: data?.serviceDate, reason: data?.reason});
   }
+  if (data === null) throw Object.assign(Error('服务暂时不可用，请稍后重试。'), {status: response.status});
   return data;
 }
 async function busy(trigger, task) {
-  trigger.disabled = true;
+  if (trigger) trigger.disabled = true;
   try { await task(); } catch (error) { notify(error.message, true); }
-  finally { trigger.disabled = false; }
+  finally { if (trigger) trigger.disabled = false; }
 }
 function header() {
   nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a><a href="/competition">Try Live Demo</a>
@@ -317,11 +335,43 @@ function boardView() {
     review.scrollIntoView({block:'nearest'});
   }
   input.querySelector('[data-do=manual]').onclick=()=>{revision++;showReview(parsedFields);};
+  const pendingKey = 'campus-pending-' + user.id;
+  function readPendingMap() {
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(pendingKey) || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+  }
+  function writePendingMap(map) {
+    try { sessionStorage.setItem(pendingKey, JSON.stringify(map)); } catch {}
+  }
   async function change(action){
     const token=++boardGeneration;
-    const updated=await api('my-action',action);
-    if(token!==boardGeneration || !input.isConnected) return;
-    board=updated; renderOrders();
+    const signature=JSON.stringify(action);
+    const pendingMap=readPendingMap();
+    const requestId=pendingMap[signature] || crypto.randomUUID();
+    pendingMap[signature]=requestId;
+    writePendingMap(pendingMap);
+    const payload={...action, requestId};
+    try {
+      const updated=await api('my-action',payload);
+      const after=readPendingMap();
+      if (after[signature]===requestId) { delete after[signature]; writePendingMap(after); }
+      if(token!==boardGeneration || !input.isConnected) return;
+      board=updated; renderOrders();
+    } catch (error) {
+      if (error.status && error.status < 500) {
+        const after=readPendingMap();
+        if (after[signature]===requestId) { delete after[signature]; writePendingMap(after); }
+      }
+      if (error.status === 409 && input.isConnected) {
+        try {
+          const fresh = await api('my-board');
+          if (token===boardGeneration && input.isConnected) { board=fresh; renderOrders(); }
+        } catch {}
+      }
+      throw error;
+    }
   }
   main.querySelector('#orders').onclick=e=>{
     const trigger=e.target.closest('button[data-do]');
@@ -333,7 +383,10 @@ function boardView() {
       main.querySelector('#composer h2').textContent='编辑需求';
       updateMenu();showReview(r);main.querySelector('#composer').scrollIntoView({block:'start'});
     }else if(trigger.dataset.do==='withdraw'){
-      if(confirm('撤回这条请求？已有的拼单方案会重新计算。')) busy(trigger,async()=>{
+      const promptText = document.documentElement.lang === 'en'
+        ? 'Withdraw this request? Any existing group offer will be recalculated.'
+        : '撤回这条请求？已有的拼单方案会重新计算。';
+      if(confirm(promptText)) busy(trigger,async()=>{
         await change({type:'withdraw',id:r.id}); if(editId===r.id) resetEditor();notify('已撤回请求。');
       });
     }else if(trigger.dataset.do==='confirm') busy(trigger,async()=>{
@@ -426,10 +479,17 @@ setInterval(async()=>{
   } catch {const sync=document.querySelector('#sync');if(sync)sync.textContent='更新暂时失败，正在重试…';}
   finally {pollBusy=false;}
 },3000);
-window.addEventListener('hashchange',()=>openRoute().catch(e=>notify(e.message,true)));
-try {
+async function boot() {
   user=(await api('me')).user;
   if (!user) setSessionToken(null);
   await openRoute();
-} catch(error){notify(error.message,true);}
+}
+window.addEventListener('hashchange',()=>openRoute().catch(e=>{
+  notify(e.message,true);
+  if (user) showLoadError(e.message, openRoute);
+}));
+boot().catch(error=>{
+  notify(error.message,true);
+  showLoadError(error.message, boot);
+});
 

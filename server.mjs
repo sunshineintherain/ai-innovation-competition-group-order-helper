@@ -62,6 +62,7 @@ function advance() {
 /* ------------------------------------------------------------------ competition demo mode */
 // 比赛演示模式：可关可开；关闭后不提供任何演示接口。
 const demoModeEnabled = process.env.CAMPUS_DEMO_MODE !== '0';
+// @sites:demo-helpers:start
 const replanGuard = createReplanGuard();
 const notifiedSummaries = new Map();
 
@@ -101,14 +102,14 @@ function scopedCommit(user, fn) {
   const space = spaceFor(user);
   if (!space) {
     const next = structuredClone(state);
-    const out = fn(next) ?? {};
+    const out = fn(next, next) ?? {};
     if (out.commit) commit(next, user.id);
     return out.result;
   }
   // 空间内的写入必须落在空间看板上，不能污染正式网站或其他空间。
   const next = structuredClone(state);
   const view = scopedState(next, space.id) ?? next;
-  const out = fn(view) ?? {};
+  const out = fn(view, next) ?? {};
   if (out.commit) {
     next.assistant = view.assistant;
     next.spaces[space.id].board = view.members.demo;
@@ -133,6 +134,7 @@ function spaceSummary(space) {
     id: space.id,
     code: space.code,
     label: space.label,
+    seq: space.seq ?? 0,
     createdAt: space.createdAt,
     eventCount: (space.events ?? []).length,
     participants: participantSummaries(space),
@@ -172,14 +174,18 @@ function demoSession(user) {
 async function runReplans(event, spaceId) {
   const space = getSpace(state, spaceId);
   if (!space) return;
+  const adminAccount = administrator();
   const members = Object.entries(state.spaceMembers ?? {}).filter(([, id]) => id === spaceId);
   for (const [accountId] of members) {
     const account = state.accounts.find(item => item.id === accountId) ??
-      (administrator().id === accountId ? administrator() : null);
+      (adminAccount?.id === accountId ? adminAccount : null);
     if (!account) continue;
     const draft = state.assistant?.[accountId];
     if (!draft) continue;
     const key = spaceId + ':' + accountId;
+    const persisted = draft.replanState?.spaceId === spaceId ? draft.replanState : null;
+    if (persisted?.seenEventIds?.includes(event.id)) continue;
+    if (typeof persisted?.lastSeq === 'number' && event.seq <= persisted.lastSeq) continue;
     const begun = replanGuard.begin(key, event.seq);
     if (!begun.ok) continue;
     try {
@@ -196,7 +202,7 @@ async function runReplans(event, spaceId) {
       // 规划期间来了更新的事件，这次结果作废。
       if (replanGuard.isStale(key, event.seq)) continue;
       const fingerprint = summaryFingerprint(plan);
-      if (notifiedSummaries.get(key) === fingerprint) continue;
+      if (notifiedSummaries.get(key) === fingerprint || persisted?.lastFingerprint === fingerprint) continue;
       const change = {
         id: 'chg_' + event.seq + '_' + accountId,
         eventSeq: event.seq,
@@ -215,6 +221,17 @@ async function runReplans(event, spaceId) {
       };
       const next = structuredClone(state);
       applyReplanResult(next, account, {...plan, change});
+      const nextDraft = next.assistant?.[accountId];
+      if (nextDraft) {
+        const prevSeen = nextDraft.replanState?.spaceId === spaceId && Array.isArray(nextDraft.replanState.seenEventIds)
+          ? nextDraft.replanState.seenEventIds : [];
+        nextDraft.replanState = {
+          spaceId,
+          lastSeq: event.seq,
+          lastFingerprint: fingerprint,
+          seenEventIds: [...prevSeen, event.id].slice(-32),
+        };
+      }
       commit(next, accountId);
       replanGuard.markSeen(event.id, key);
       notifiedSummaries.set(key, fingerprint);
@@ -237,6 +254,7 @@ async function handleScenarioEvent(user, spaceId, body) {
   await runReplans(result.event, spaceId);
   return {ok: true, event: result.event, space: spaceSummary(getSpace(state, spaceId))};
 }
+// @sites:demo-helpers:end
 const sessions = new Map();
 const ttl = 12 * 3600000;
 function sessionToken(req) {
@@ -280,6 +298,7 @@ async function readBody(req) {
   } catch {}
   fail(400,'请求需要 JSON 对象。');
 }
+// @sites:board-helpers:start
 function myBoard(user) {
   const provider = state.agent.providers.find(p=>p.id===state.agent.activeId && p.enabled);
   const scoped = scopedFor(user);
@@ -335,8 +354,14 @@ async function handleNaturalMessage(req,user,body) {
   }
   const provider=assistantProvider(state.agent);
   const model=provider ? {
-    step:(messages,tools)=>assistantAgentStep(state.agent,messages,tools),
-    authorize:(payload)=>assistantAuthorize(state.agent,payload),
+    step:(messages,tools)=>{
+      if (typeof markModelUsed==='function') markModelUsed();
+      return assistantAgentStep(state.agent,messages,tools);
+    },
+    authorize:(payload)=>{
+      if (typeof markModelUsed==='function') markModelUsed();
+      return assistantAuthorize(state.agent,payload);
+    },
   } : null;
   const promptConfig=resolveChatPrompt(state.agent,{draft:false});
   const progress=assistantProgress.start(user.id,body.messageId);
@@ -369,7 +394,11 @@ async function handleNaturalMessage(req,user,body) {
       if (process.env.CAMPUS_AGENT_TRACE==='1')
         console.log('AGENT',user.name,entry.tool,redactText(JSON.stringify(entry.args)));
     },
-  }).finally(()=>{progress.finish();naturalBusy.delete(user.id);});
+  }).finally(async ()=>{
+    progress.finish();
+    naturalBusy.delete(user.id);
+    try { await progress.flush?.(); } catch {}
+  });
   naturalBusy.set(user.id,{messageId:body.messageId,promise});
   await promise;
 }
@@ -406,8 +435,14 @@ async function handleAdminChatTrial(req,user,body) {
   });
   const provider=assistantProvider(sandbox.agent);
   const model=provider ? {
-    step:(messages,tools)=>assistantAgentStep(sandbox.agent,messages,tools),
-    authorize:(payload)=>assistantAuthorize(sandbox.agent,payload),
+    step:(messages,tools)=>{
+      if (typeof markModelUsed==='function') markModelUsed();
+      return assistantAgentStep(sandbox.agent,messages,tools);
+    },
+    authorize:(payload)=>{
+      if (typeof markModelUsed==='function') markModelUsed();
+      return assistantAuthorize(sandbox.agent,payload);
+    },
   } : null;
 
   const trace=await runNaturalTurn({
@@ -450,11 +485,13 @@ async function handleAdminChatTrial(req,user,body) {
 }
 
 function parseSnapshot(user, body) {
-  const {target,date} = memberPickup(state.members,user,body,{parsing:true});
+  const scoped = scopedFor(user);
+  const {target,date} = memberPickup(scoped.members,user,body,{parsing:true});
   const snapshot = myBoard(user);
   return {merchants:snapshot.merchants,now:target.now,pickupDate:date};
 }
 const legacyPaths = new Set(['/api/state','/api/action','/api/preview','/api/parse']);
+// @sites:board-helpers:end
 const server = http.createServer(async(req,res)=>{
   function json(status,obj) {
     res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
@@ -467,9 +504,11 @@ const server = http.createServer(async(req,res)=>{
     let user = currentUser(req);
     if (req.method === 'POST' && req.headers.origin && req.headers.origin !== 'http://'+req.headers.host)
       fail(403,'请从本机网站提交。');
+    // @sites:routes:start
     if (path.startsWith('/api/admin') || legacyPaths.has(path)) {
       if (user?.role !== 'admin') fail(user ? 403 : 401,'仅管理员可访问。');
     }
+    // @sites:routes:static-start
     if (req.method==='GET' && staticFiles.has(path)) {
       const file = staticFiles.get(path);
       const data = readFileSync(resolve(root,file));
@@ -479,6 +518,7 @@ const server = http.createServer(async(req,res)=>{
       res.end(data);
       return;
     }
+    // @sites:routes:api-me-start
     if (req.method==='GET' && path==='/api/me') {
       if (process.env.CAMPUS_AUTH_DIAGNOSTICS==='1') console.log('GET /api/me | account',user?.name ?? 'anonymous');
       return json(200,{user});
@@ -530,9 +570,10 @@ const server = http.createServer(async(req,res)=>{
     if (req.method==='GET' && path==='/api/assistant/progress') {
       const id=new URL(req.url,'http://localhost').searchParams.get('id');
       if(!id || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))fail(400,'聊天消息编号无效。');
-      return json(200,assistantProgress.view(user.id,id));
+      return json(200,await assistantProgress.view(user.id,id));
     }
-    advance();
+    const skipAdvance = body && ['/api/my-parse','/api/admin/trial','/api/admin/test','/api/admin/demo-generate','/api/admin/chat-trial'].includes(path);
+    if (!skipAdvance) advance();
     if (req.method==='GET') {
       if (path==='/api/multi-orders')
         return json(200,multiView(state,user,new URL(req.url,'http://localhost').searchParams.get('task')));
@@ -609,8 +650,16 @@ const server = http.createServer(async(req,res)=>{
         case '/api/my-parse':
           return json(200,await parseIntent(state.agent,body,parseSnapshot(user,body),{draft:path==='/api/admin/trial'}));
         case '/api/my-action': {
-          scopedCommit(user, next => {
-            memberAction(next.members,user,body,{requireDelivery:true});
+          const receipt=body.requestId;
+          if (receipt!==undefined && (typeof receipt!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receipt)))
+            fail(400,'Invalid request ID');
+          const seen=state.receipts?.[user.id];
+          if (receipt && Array.isArray(seen) && seen.includes(receipt)) return json(200,myBoard(user));
+          scopedCommit(user, (view, rootState) => {
+            const list=(rootState.receipts??={})[user.id]??=[];
+            if (receipt && list.includes(receipt)) return {commit:false};
+            memberAction(view.members,user,body,{requireDelivery:true});
+            if (receipt) rootState.receipts[user.id]=[...list,receipt].slice(-64);
             return {commit:true};
           });
           return json(200,myBoard(user));
@@ -635,6 +684,7 @@ const server = http.createServer(async(req,res)=>{
         }
       }
     }
+    // @sites:routes:end
     fail(404,'找不到该页面。');
   } catch (error) {
     return json(error.status || 400,{error:error.code ? '本机暂时无法完成操作。' : error.message,

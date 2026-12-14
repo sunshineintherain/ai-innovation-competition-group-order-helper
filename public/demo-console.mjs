@@ -219,7 +219,14 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
     render();
   }
 
+  let busy = false;
+  function setBusy(next) {
+    busy = next;
+    root.querySelectorAll('button').forEach(btn => { btn.disabled = busy; });
+  }
+
   async function fire(type) {
+    if (busy) return;
     const op = OPERATIONS.find(item => item.type === type);
     if (!op) return;
     currentType = type;
@@ -236,8 +243,10 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
       setError(type, target.error);
       return;
     }
+    setBusy(true);
     try {
-      const result = await api(`demo/spaces/${encodeURIComponent(space.id)}/events`, {type, target});
+      const payload = {type, target, ...(Number.isInteger(space.seq) ? {expectedSeq: space.seq} : {})};
+      const result = await api(`demo/spaces/${encodeURIComponent(space.id)}/events`, payload);
       if (result && result.ok === false) {
         setError(type, result.reason || result.error || '服务器拒绝了这次事件。');
         return;
@@ -246,28 +255,36 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
       await onChanged?.();
     } catch (error) {
       setError(type, error.reason || error.message);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function createSpace(event) {
     event.preventDefault();
+    if (busy) return;
     setGlobalError('');
     const label = root.querySelector('[data-space-label]')?.value.trim();
     if (!label) {
       setGlobalError('请先填写空间名称。');
       return;
     }
+    setBusy(true);
     try {
       await api('demo/spaces', {label});
       await refresh();
       await onChanged?.();
     } catch (error) {
       setGlobalError(error.reason || error.message);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function changeSpace(leave) {
+    if (busy) return;
     setGlobalError('');
+    setBusy(true);
     try {
       if (leave) await api('demo/leave', {});
       else await api('demo/enter', {code:root.querySelector('[data-space-code]').value.trim()});
@@ -275,6 +292,8 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
       await onChanged?.();
     } catch (error) {
       setGlobalError(error.reason || error.message);
+    } finally {
+      setBusy(false);
     }
   }
 

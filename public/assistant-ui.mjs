@@ -120,7 +120,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
         <form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input">回复助手</label>
           <input id="chat-input" name="text" maxlength="250" placeholder="例如：想喝杯奶茶，预算 12 块，晚上七点取，怎么拼最划算？" autocomplete="off" required>
           <button class="btn solid" type="submit">发送</button></form>
-        <p id="chat-error" class="warning" role="status" hidden></p>
+        <p id="chat-error" class="warning" role="alert" hidden></p>
         <div id="model-status" class="model-status" role="status"></div>
       </section>
       <aside class="panel waiting-panel" id="waiting-panel" aria-labelledby="waiting-title" hidden>
@@ -153,7 +153,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   const filters = ['shop', 'time', 'category', 'status'].map(name => get('#waiting-' + name));
 
   let busy = false, polling = false, revision = 0, activeMatch;
-  let unsentMessage, activeRun;
+  let unsentMessage, unsentAction, activeRun;
   let menuScope = 'all', menuKeyword = '';
   let waitingModeOverride = null;
   const closedShops = new Set();
@@ -572,7 +572,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       thread.scrollTop = thread.scrollHeight;
     }
     // 失效报价的按钮要一直禁用，不能被这句「忙碌时禁用全部按钮」重新打开。
-    thread.querySelectorAll('button').forEach(button => { button.disabled = busy; });
+    thread.querySelectorAll('button').forEach(button => {
+      button.disabled = busy || Boolean(button.closest('.quote-card.is-expired'));
+    });
 
     let buttons = '';
     if (!chat) {
@@ -825,8 +827,13 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
         ...(op==='confirm' ? {} : formDelivery(form)),
         ...(terms.groupKey ? {groupKey:terms.groupKey} : {})};
       checkoutDialog.close();
-      send({type:'message',id:chat.id,revision:chat.revision,messageId:crypto.randomUUID(),
-        action:{op,...(ref?{ref}:{}),checkout}});
+      const actionPayload = {op,...(ref?{ref}:{}),checkout};
+      const signature = JSON.stringify({id:chat.id,revision:chat.revision,action:actionPayload});
+      if (!unsentAction || unsentAction.signature !== signature) {
+        unsentAction = {signature, messageId: crypto.randomUUID()};
+      }
+      send({type:'message',id:chat.id,revision:chat.revision,messageId:unsentAction.messageId,
+        action:actionPayload}, () => { unsentAction = undefined; });
     };
     checkoutDialog.showModal();
   }

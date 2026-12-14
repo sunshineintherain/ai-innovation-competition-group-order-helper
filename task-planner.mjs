@@ -163,45 +163,58 @@ function pickupTokens(text,prior) {
 }
 
 const isSnack=i=>/snacks?|sides?|小食|零食/i.test(i?.category??'');
-export function updateTask(task,text,changes={},state,{focusedAddon}={}) {
+const enQty={one:1,two:2,three:3,four:4,five:5};
+function parseQtyWord(v) {
+  if (typeof v==='number') return v;
+  if (typeof v!=='string') return NaN;
+  const s=v.trim().toLowerCase().replace(/\s*(?:cups?|portions?|items?|bowls?|[杯份碗个])$/,'');
+  if (own(enQty,s)) return enQty[s];
+  if (/^(?:\d{1,2}|[一二两三四五])$/.test(s)) return number(s);
+  return NaN;
+}
+export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReasons}={}) {
   text=String(text??'').normalize('NFKC');
   if(/^\s*(?:what if\b|would\b|suppose\b|假如|假设|如果|要是)/i.test(text))return task;
   const before=snapshot(task), c=task.constraints;
   const clarification={...before.clarifications};
-  const parts=text.split(/[，,。;；]|\bbut\b|\bwith(?=\s+no\b)|但是|不过|但(?=不)/i);
+  const splitRx=/[，,。;；]|\bbut\b|\bwith(?=\s+no\b)|但是|不过|但(?=不)/gi;
+  const spans=[];
+  let cursor=0;
+  for(const m of text.matchAll(splitRx)){
+    spans.push({text:text.slice(cursor,m.index),start:cursor,end:m.index});
+    cursor=m.index+m[0].length;
+  }
+  spans.push({text:text.slice(cursor),start:cursor,end:text.length});
+  const parts=spans.map(s=>s.text);
   const clause=value=>parts.find(p=>p.toLowerCase().includes(String(value).toLowerCase()))??text;
   const soft=t=>/最好|理想|尽量|偏好|倾向|prefer|ideally|around/i.test(t);
-  const hard=t=>/必须|一定|只能|不超过|最多|最晚|不得|must|only|at most|no later|maximum|under|within/i.test(t);
-  const explicit=t=>hard(t)||/改成|改为|换成|收紧|设为|调整(?:为|到)|change\b.{0,45}\bto\b|set\b.{0,45}\bto\b|switch to|(?:my\s+)?budget\s+is\b/i.test(t);
+  const hard=t=>/必须|一定|只能|不超过|最多|最晚|不得|以内|以下|\bmust\b|\bonly\b|at most|no later|maximum|\bunder\b|\bbelow\b|\bwithin\b/i.test(t);
+  const timeHard=t=>/必须|一定|只能|固定|exact(?:ly)?|\bmust\b|\bonly\b/i.test(t);
+  const explicit=t=>hard(t)||/改成|改为|改到|换成|收紧|设为|调整(?:为|到)|change\b.{0,45}\bto\b|set\b.{0,45}\bto\b|switch to|(?:my\s+)?budget\s+is\b/i.test(t);
   const question=/\b(?:what|which|when|where|how|is there|are there|do you)\b.{0,180}[?？]\s*$/i.test(text)||/[吗么]\s*[?？]?\s*$/.test(text);
   const tokens=pickupTokens(text,c.time?.value??c.deadline?.value??c.earliest?.value);
-  const latest=/最晚|截止|不接受晚于|不能晚于|no later than|deadline|\bby\s|\bnot after/i.test(text)||
-    /\bbefore\s/i.test(text)&&!/not before/i.test(text)||
-    tokens.some(p=>/^\s*(?:以前|之前|前)/.test(text.slice(p.index+p.label.length)));
-  const earliest=/最早|不早于|不能早于|no earlier than|earliest|\bafter\s|\bnot before/i.test(text)&&!latest;
-  const exclusiveBefore=/\bbefore\s/i.test(text)&&!/not before/i.test(text)||
-    tokens.some(p=>/^\s*(?:以前|之前|前)/.test(text.slice(p.index+p.label.length)))&&!/不晚于|不迟于/.test(text);
-  const exclusiveAfter=/\bafter\s/i.test(text)&&!/not after/i.test(text);
-  const window=tokens.length>=2 && /到|至|[-–]|between|window|\bto\b/i.test(text);
+  const hasBoundKeyword=/最晚|截止|不接受晚于|不能晚于|不晚于|不迟于|no later than|deadline|最早|不早于|不能早于|no earlier than|earliest/i.test(text);
   const lookUpStores=state?modes.flatMap(m=>state.members?.[m]?.directories?.[m]??[]):[];
-  const allAddons=/不(?:要|接受|允许|想要)?加购|no add.?ons?\b|without add.?ons?\b|do not add\b(?!\s+(?:any\s+)?snacks?\b)|(?:don['’]t|do not) want any add.?ons?\b/i.test(text);
-  const allSnacks=/不加小食|不要(?:任何)?(?:零食|小食)|no (?:any )?snacks?\b|without (?:any )?snacks?\b|(?:don['’]t|do not) want (?:any )?snacks?\b/i.test(text);
-  const particular=/(?:不要|不想要)\s*(?:这[一]?(?:款|个|份|种)|那[一]?(?:款|个|份|种))|(?:don['’]t|do not) want (?:this|that)(?: particular)? (?:snack|item|add.?on)\b/i.test(text);
-  const rejectWord=/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(text);
+  const allAddons=/(?:不(?:要|接受|允许|想要|需要)?|别)加购|\bno add.?ons?\b|\bwithout add.?ons?\b|\bdo not add\b(?!\s+(?:any\s+)?snacks?\b)|(?:don['’]?t|do not) want (?:any )?add.?ons?\b/i.test(text);
+  const allSnacks=/不加小食|不要(?:任何)?(?:零食|小食)|no (?:any )?snacks?\b|without (?:any )?snacks?\b|(?:don['’]?t|do not) want (?:any )?snacks?\b/i.test(text);
+  const particular=/(?:不要|不想要)\s*(?:这[一]?(?:款|个|份|种)|那[一]?(?:款|个|份|种))|(?:don['’]?t|do not) want (?:this|that)(?: particular)? (?:snack|item|add.?on)\b/i.test(text);
+  const itemRejectRx=/不要|不想要|不接受|\bno\b(?!\s+(?:later|earlier|store|other\s+stores?)\b)|don['’]?t want|do not want/i;
+  const rejectWord=itemRejectRx.test(text);
   const namedRejected=rejectWord&&!allSnacks&&!allAddons ? [...new Map(lookUpStores.flatMap(s=>s.items).filter(i=>
-    i.name.length>=2 && parts.some(part=>/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(part)&&part.toLowerCase().includes(i.name.toLowerCase()))
+    i.name.length>=2 && parts.some(part=>itemRejectRx.test(part)&&part.toLowerCase().includes(i.name.toLowerCase()))
   ).map(i=>[i.id,i])).values()] : [];
   const focusedItem=particular && !namedRejected.length && modes.includes(focusedAddon?.mode)
     ?state?.members?.[focusedAddon.mode]?.directories?.[focusedAddon.mode]
       ?.find(s=>s.id===focusedAddon.merchant)?.items
       ?.find(i=>i.id===focusedAddon.item && isSnack(i))
     :null;
-  const rejectStore=/不换店|不接受换店|same store only|no (?:other stores|store switch)/i.test(text);
+  const rejectStore=/(?:不要?|不接受|别)换(?:其他|别家)?店(?:铺)?|不换别家|same store only|keep (?:the )?same store|no (?:other stores?|store (?:switch(?:es)?|changes?))|(?:don['’]?t|do not) (?:change|switch) stores?/i.test(text);
   const allowStore=/(?:可以|允许)换店|店(?:铺)?可以换|other stores? (?:are )?(?:ok|fine)|allow other stores|\bcan (?:switch|change) stores\b/i.test(text)&&!rejectStore;
   const retainProduct=/商品(?:不能|不可以|不要|不得)换|不(?:能|要|得)换商品|but not (?:the )?products?\b|same product only|do not (?:change|switch) products?/i.test(text);
   const reject=(strategy,item)=>{
     const id=strategy+':'+(item??'all');
-    if(!task.rejections.some(r=>r.id===id))task.rejections.push({id,strategy,...(item?{item}:{}),reason:text.slice(0,180)});
+    if(!task.rejections.some(r=>r.id===id))
+      task.rejections.push({id,strategy,...(item?{item}:{}),...(sanitizeReasons?{}:{reason:text.slice(0,180)})});
   };
   function set(key,value,level,extra={},permit=false) {
     if(!valid(key,value))return;
@@ -212,40 +225,129 @@ export function updateTask(task,text,changes={},state,{focusedAddon}={}) {
     delete clarification[key];
   }
   if(!question) {
-    for (const [key,value] of Object.entries(changes)) {
+    for (const [key,rawValue] of Object.entries(changes)) {
+      const value=key==='quantity'&&typeof rawValue==='string'?parseQtyWord(rawValue):rawValue;
       if (!fields.includes(key) || !valid(key,value)) continue;
-      if(key==='time' && (tokens.length||latest||earliest))continue;
+      if(key==='time' && (tokens.length||hasBoundKeyword))continue;
       const scope=clause(value);
-      const productStatedPositively=scope!==text && !/不要|不想要|不接受|\bno\b|don['’]t want|do not want/i.test(scope);
+      const productStatedPositively=scope!==text && !itemRejectRx.test(scope);
       if(key==='product' && (particular||allSnacks||allAddons||namedRejected.length||retainProduct) && !productStatedPositively)continue;
       const level=soft(scope)?'soft':['budget','quantity','sugar'].includes(key)||hard(scope)?'hard':'unconfirmed';
       if(c[key]?.value===value && level==='unconfirmed')continue;
       set(key,value,level,{},explicit(scope)&&level==='hard');
     }
-    const budget=text.match(/(?:budget(?:\s*(?:is|of|up to|at most|to))?|at most|maximum|最多|预算(?:上限)?(?:改成|改为)?|不超过)\s*[:：]?\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?|[一二两三四五六七八九十]{1,3})(?!\d|:|\s*(?:分钟|minutes?))/i)
-      ??text.match(/\bbudget\b.{0,20}\bto\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?)/i);
+    const budget=text.match(/(?:budget(?:\s*(?:is|of|up to|at most|to))?|at most|maximum|\bunder\b|\bbelow\b|\bwithin\b|最多|预算(?:上限)?(?:最多|不超过|改成|改为|改到|设为|调整(?:为|到))?|不超过)\s*[:：]?\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?|[一二两三四五六七八九十]{1,3})(?!\d|:|\s*(?:分钟|minutes?|mins?|cups?|portions?|items?|bowls?|杯|份|碗|个))/i)
+      ??text.match(/\bbudget\b.{0,20}\bto\s*(?:RM\s*)?(\d+(?:\.\d{1,2})?)/i)
+      ??text.match(/(?<![\d:])(?:RM\s*(\d+(?:\.\d{1,2})?)\s*(?:以内|以下)|(\d+(?:\.\d{1,2})?|[一二两三四五六七八九十]{1,3})\s*(?:元|块|马币|令吉|RM)\s*(?:以内|以下))/i);
     if(budget) {
-      const scope=clause(budget[0]), next=Math.round(number(budget[1])*100), isSoft=soft(scope)&&!hard(scope);
+      const scope=clause(budget[0]), next=Math.round(number(budget[1]??budget[2])*100), isSoft=soft(scope)&&!hard(scope);
       set('budget',next,isSoft?'soft':'hard',{},!isSoft&&(explicit(scope)||next<(c.budget?.value??Infinity)));
     }
-    const qty=text.match(/\b(\d{1,2})\s*(?:cups?|portions?|items?|bowls?)\b/i);
-    if(qty)set('quantity',Number(qty[1]),'hard',{},explicit(clause(qty[0])));
-    if(tokens.length) {
-      if(window||latest||earliest) {
-        const min=window?tokens[0]:earliest?tokens.at(-1):null,max=window||latest?tokens.at(-1):null;
-        if(min?.ambiguous)clarification.earliest='ambiguous_daypart';
-        if(max?.ambiguous)clarification.deadline='ambiguous_daypart';
-        if(min?.value&&max?.value&&min.value>max.value)clarification.deadline='invalid_window';
-        else {
-          if(min?.value)set('earliest',min.value,'hard',exclusiveAfter&&!window?{exclusive:true}:{},true);
-          if(max?.value)set('deadline',max.value,'hard',exclusiveBefore&&!window?{exclusive:true}:{},true);
-          if(window && min?.value&&max?.value)set('time',min.value,'soft',{earliest:min.value,latest:max.value});
-        }
-      } else {
-        const t=tokens[0], level=hard(clause(t.label))?'hard':soft(clause(t.label))?'soft':'unconfirmed';
-        if(t.ambiguous)clarification.time='ambiguous_daypart';
-        else set('time',t.value,level,{},level==='hard'||(explicit(clause(t.label))&&!soft(clause(t.label))));
+    const qtyMatch=text.match(/\b(\d{1,2}|one|two|three|four|five)\s*(?:cups?|portions?|items?|bowls?)\b/i)
+      ??text.match(/(?<![这那每另加])(\d{1,2}|[一二两三四五])\s*[杯份碗个](?!人|小时|分钟|月|星期|周)/)
+      ??text.match(/(?<!\b(?:this|that|another|which|any|every|each|no|not|by|at|after|before|from|to|or|wait|extra)\s+)\b(one|two|three|four|five)\s+(?!(?:minutes?|mins?|hours?|hrs?|seconds?|secs?|days?|rm\b|ringgit|more\b|less\b|later\b|earlier\b|longer\b|store\b|stores\b|shop\b|shops\b|option\b|options\b|time\b|times\b|please\b|is\b|was\b|are\b|of\s+those\b|particular\b))[a-z\u4e00-\u9fff]/i);
+    if(qtyMatch) {
+      const qScope=clause(qtyMatch[0]);
+      const qtyPrefix=text.slice(Math.max(0,qtyMatch.index-24),qtyMatch.index);
+      const qtyRefused=/(?:不要|不想要|不接受|别|\bno\b|don['’]?t want|do not want)\s*(?:any\s+|more\s+)?$/i.test(qtyPrefix);
+      if(!qtyRefused) {
+        const qVal=parseQtyWord(qtyMatch[1]);
+        set('quantity',qVal,'hard',{},explicit(qScope));
       }
+    }
+    if(tokens.length) {
+      let parsedWindow=null, parsedEarliest=null, parsedDeadline=null, parsedIdeal=null, windowInvalid=false;
+      const isWindowPair=(t0,t1,spanStart)=>{
+        const between=text.slice(t0.index+t0.label.length,t1.index);
+        if(/^\s*(?:到|至|[-–~]|to)\s*$/i.test(between))return true;
+        if(/^\s*and\s*$/i.test(between) && /\bbetween\b/i.test(text.slice(spanStart,t0.index)))return true;
+        return false;
+      };
+      for(const span of spans) {
+        const st=tokens.filter(t=>t.index>=span.start&&t.index<span.end);
+        if(!st.length)continue;
+        let i=0;
+        while(i<st.length) {
+          if(i+1<st.length && isWindowPair(st[i],st[i+1],span.start)) {
+            const min=st[i], max=st[i+1];
+            if(min.ambiguous)clarification.earliest='ambiguous_daypart';
+            if(max.ambiguous)clarification.deadline='ambiguous_daypart';
+            if(min.value&&max.value&&min.value>max.value) {
+              clarification.deadline='invalid_window';
+              windowInvalid=true;
+            } else {
+              if(min.value)parsedEarliest={token:min,exclusive:false};
+              if(max.value)parsedDeadline={token:max,exclusive:false};
+              if(min.value&&max.value)parsedWindow={min:min.value,max:max.value};
+            }
+            i+=2;
+            continue;
+          }
+          const t=st[i];
+          const segStart=i===0?span.start:st[i-1].index+st[i-1].label.length;
+          const segEnd=i===st.length-1?span.end:st[i+1].index;
+          const beforeText=text.slice(segStart,t.index);
+          const afterText=text.slice(t.index+t.label.length,segEnd);
+          const localClause=text.slice(segStart,segEnd);
+          const isNotBefore=/\bnot\s+before\b/i.test(beforeText);
+          const isNotAfter=/\bnot\s+after\b/i.test(beforeText);
+          const hasBeforePrep=/\bbefore\s+(?:around\s+)?$/i.test(beforeText)&&!isNotBefore;
+          const hasAfterPrep=/\bafter\s+(?:around\s+)?$/i.test(beforeText)&&!isNotAfter;
+          const hasTrailingBefore=/^\s*(?:以前|之前|前)/.test(afterText);
+          const hasTrailingAfter=/^\s*(?:以后|之后)/.test(afterText);
+          const isDeadline=/最晚|截止|不接受晚于|不能晚于|不晚于|不迟于|no later than|deadline|\blatest\b/i.test(beforeText)
+            || isNotAfter
+            || /\bby\s+(?:around\s+)?$/i.test(beforeText)
+            || hasBeforePrep
+            || hasTrailingBefore
+            || /^\s*(?:为止|截止)/.test(afterText)
+            || /^\s*(?:at (?:the )?latest|or earlier)\b/i.test(afterText);
+          const isEarliest=!isDeadline && (
+            /最早|不早于|不能早于|no earlier than|earliest/i.test(beforeText)
+            || isNotBefore
+            || (/\bfrom\s+(?:around\s+)?$/i.test(beforeText)&&!isNotAfter)
+            || hasAfterPrep
+            || hasTrailingAfter
+            || /^\s*(?:at (?:the )?earliest|or later)\b/i.test(afterText)
+          );
+          if(isDeadline) {
+            const exclusive=hasBeforePrep||(hasTrailingBefore&&!/不晚于|不迟于/.test(beforeText));
+            if(t.ambiguous)clarification.deadline='ambiguous_daypart';
+            else parsedDeadline={token:t,exclusive};
+          } else if(isEarliest) {
+            const exclusive=hasAfterPrep||(hasTrailingAfter&&!/不早于|不能早于/.test(beforeText));
+            if(t.ambiguous)clarification.earliest='ambiguous_daypart';
+            else parsedEarliest={token:t,exclusive};
+          } else if(!parsedIdeal) {
+            parsedIdeal={token:t,clauseText:localClause};
+          }
+          i+=1;
+        }
+      }
+      const pairInvalid=parsedEarliest?.token.value&&parsedDeadline?.token.value&&(
+        parsedEarliest.token.value>parsedDeadline.token.value||
+        (parsedEarliest.token.value===parsedDeadline.token.value&&(parsedEarliest.exclusive||parsedDeadline.exclusive))
+      );
+      if(pairInvalid) {
+        clarification.deadline='invalid_window';
+      } else if(!windowInvalid) {
+        if(parsedEarliest?.token.value)set('earliest',parsedEarliest.token.value,'hard',parsedEarliest.exclusive?{exclusive:true}:{},true);
+        if(parsedDeadline?.token.value)set('deadline',parsedDeadline.token.value,'hard',parsedDeadline.exclusive?{exclusive:true}:{},true);
+      }
+      const hasBound=Boolean(parsedEarliest||parsedDeadline||parsedWindow);
+      if(parsedIdeal) {
+        const t=parsedIdeal.token;
+        if(t.ambiguous)clarification.time='ambiguous_daypart';
+        else {
+          const level=timeHard(parsedIdeal.clauseText)?'hard':(soft(parsedIdeal.clauseText)||hasBound)?'soft':'unconfirmed';
+          const extra=parsedWindow&&!pairInvalid?{earliest:parsedWindow.min,latest:parsedWindow.max}:{};
+          set('time',t.value,level,extra,level==='hard'||(explicit(parsedIdeal.clauseText)&&!soft(parsedIdeal.clauseText)));
+        }
+      } else if(parsedWindow&&!pairInvalid) {
+        set('time',parsedWindow.min,'soft',{earliest:parsedWindow.min,latest:parsedWindow.max});
+      }
+      if(c.earliest?.value&&c.deadline?.value&&(c.earliest.value>c.deadline.value||(c.earliest.value===c.deadline.value&&(c.earliest.exclusive||c.deadline.exclusive))))
+        clarification.deadline='invalid_window';
     }
     const delay=duration(text);
     if(delay) {
