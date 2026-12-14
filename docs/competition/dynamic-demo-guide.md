@@ -56,6 +56,10 @@ node server.mjs                # prints http://127.0.0.1:<port>
 | 10 | 2:30 | Presenter | Event **New partner joins waiting list** → again. | The plan improves again to a partner-backed option (RM8.00) — recomputed from the current board. |
 | 11 | 2:45 | Participant | Type: `Yes, join that one.` → confirm → pick **LY1** in the confirmation panel. | The order is created. The partner confirms → the group completes and *View order details* shows the partner's WhatsApp. |
 
+After the demo, open **Scenario Controls** and select **Leave space** on each
+account. This restores the regular catalogue and chat. Signing out alone keeps
+the account in its current space. Re-enter the code to resume the demo.
+
 > **The confirmation panel.** Every order needs a dorm building and a
 > "will you collect at the gate?" answer before it can be written — matching only happens
 > inside one building. The demo space puts everybody in **LY1**, and the partner created by
@@ -140,7 +144,9 @@ independent authorisation check.
 
 ```
 GET  /api/demo/session                  → console state for the current user
-POST /api/demo/spaces                   → create a space (admin)          {label}
+POST /api/demo/spaces                   → create and enter (admin)       {label}
+POST /api/demo/enter                    → join by six-character code     {code}
+POST /api/demo/leave                    → return to the regular board    {}
 POST /api/demo/spaces/:id/enter         → bind this account to the space
 POST /api/demo/spaces/:id/events        → apply one event (admin)        {type, target}
 ```

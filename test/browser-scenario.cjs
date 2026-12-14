@@ -173,13 +173,13 @@ async function run() {
     await student.getByRole('heading', {name: 'AI 拼单助手'}).waitFor();
 
     // 同学用空间代码进入同一个演示空间。
-    const entered = await student.evaluate(async spaceId => {
-      const {sessionFetch} = await import('/session.mjs');
-      const response = await sessionFetch('/api/demo/spaces/' + spaceId + '/enter', {});
-      return {status: response.status, data: await response.json()};
-    }, spaceId);
-    assert.equal(entered.status, 200, '同学应当能进入演示空间');
-    await student.reload();
+    const panel = student.locator('.demo-console-panel');
+    await panel.locator('summary').click();
+    assert.equal(await panel.locator('[data-op], [data-space-create]').count(), 0);
+    await panel.locator('[data-space-code]').fill(spaceCode.toLowerCase());
+    await panel.locator('[data-space-enter] button').click();
+    await panel.locator('[data-space-leave]').waitFor();
+    assert.equal(await panel.locator('.demo-space-code').innerText(), spaceCode);
     await student.getByRole('heading', {name: 'AI 拼单助手'}).waitFor();
 
     // 同学提出英文需求，助手必须用真实目录算出报价。
@@ -259,11 +259,23 @@ async function run() {
     assert.equal(space.events[0].seq, 1, '事件序号要递增');
     assert.ok(space.events[0].id, '事件要有唯一编号');
 
+    // 从界面退出，确认恢复原目录，演示报价不会出现在正式对话中。
+    await panel.locator('summary').click();
+    const restored = student.waitForResponse(r => r.url() === url + '/api/assistant' && r.request().method() === 'GET');
+    await panel.locator('[data-space-leave]').click();
+    const original = await (await restored).json();
+    assert.equal(original.space, null);
+    assert.ok(!original.merchants.some(m => m.id === 'courtyard-tea-house'));
+    await student.getByRole('heading', {name: 'AI 拼单助手'}).waitFor();
+    assert.equal(await student.locator('.change-bubble, .quote-card').count(), 0);
+    await student.reload();
+    await panel.waitFor();
+    assert.equal(await panel.locator('[data-space-leave]').count(), 0);
+
     // 页面不能有 JS 报错（首页控制器曾经因为一个括号错误整体加载不了）。
     assert.deepEqual(pageErrors, [], '页面不能有脚本报错：' + pageErrors.join(' | '));
 
     console.log('browser-scenario: 全部通过（控制台渲染 / 真实事件 / 变化卡片 / 旧卡失效 / 无自动下单）');
-    process.exit(0);
   } finally {
     if (browser) await browser.close();
     child.kill();

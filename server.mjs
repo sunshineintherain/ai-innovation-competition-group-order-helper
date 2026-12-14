@@ -30,7 +30,7 @@ import {runNaturalTurn, syncNatural, ensureDraft, naturalView, redactText} from 
 import {completedContacts} from './order-contacts.mjs';
 import {multiAction, multiView, reconcileMultiOrders} from './multi-orders.mjs';
 import {applyReplanResult} from './natural-assistant.mjs';
-import {createSpace, getSpace, listSpaces, enterSpace, scopedState} from './demo-space.mjs';
+import {createSpace, getSpace, listSpaces, enterSpace, leaveSpace, scopedState} from './demo-space.mjs';
 import {applyEvent, EVENT_TYPES} from './demo-scenario.mjs';
 import {analyzeImpact, planReplan, createReplanGuard, summaryFingerprint} from './replanner.mjs';
 
@@ -69,9 +69,22 @@ function spaceFor(user) {
   const spaceId = state.spaceMembers?.[user.id];
   return spaceId ? getSpace(state, spaceId) : null;
 }
-function latestSpace() {
-  const spaces = listSpaces(state);
-  return spaces.length ? getSpace(state, spaces[spaces.length - 1].id) : null;
+function switchSpace(next, user, space) {
+  const id = user.id;
+  const previous = next.spaceMembers[id];
+  if (previous === space?.id) return;
+  if (naturalBusy.has(id)) fail(409,'请等待助手回复后再切换空间。');
+  // Only the active conversation participates in board sync and re-planning.
+  next.assistant ??= {};
+  const saved = (next.savedConversations ??= {})[id] ??= {};
+  if (next.assistant[id]) saved[previous ?? 'main'] = next.assistant[id];
+  const destination = space?.id ?? 'main';
+  if (saved[destination]) next.assistant[id] = saved[destination];
+  else delete next.assistant[id];
+  delete saved[destination];
+  if (space) enterSpace(next,id,space.id);
+  else leaveSpace(next,id);
+  commit(next,id);
 }
 function scopedFor(user) {
   const space = spaceFor(user);
@@ -127,7 +140,7 @@ function spaceSummary(space) {
 }
 function demoSession(user) {
   const isAdmin = user.role === 'admin';
-  const space = spaceFor(user) ?? (isAdmin ? latestSpace() : null);
+  const space = spaceFor(user);
   const board = space?.board;
   const merchants = board
     ? board.directories[board.mode].map(merchant => ({
@@ -534,6 +547,18 @@ const server = http.createServer(async(req,res)=>{
       if (path==='/api/state') return json(200,view(state.legacy));
     }
     if (body) {
+      if (path==='/api/demo/enter' || path==='/api/demo/leave') {
+        if (!demoModeEnabled) fail(404,'比赛演示模式未开启。');
+        let space = null;
+        if (path==='/api/demo/enter') {
+          const code = typeof body.code==='string' ? body.code.trim().toUpperCase() : '';
+          if (!/^[A-Z0-9]{6}$/.test(code)) fail(400,'请输入六位空间代码。');
+          space = Object.values(state.spaces).find(item => item.code === code);
+          if (!space) fail(404,'找不到对应的演示空间，请核对空间代码。');
+        }
+        switchSpace(structuredClone(state),user,space);
+        return json(200,{space:spaceSummary(spaceFor(user))});
+      }
       const demoRoute = path.match(/^\/api\/demo\/spaces\/([A-Za-z0-9_-]+)\/(events|enter)$/);
       if (demoRoute) {
         if (!demoModeEnabled) fail(404,'比赛演示模式未开启。');
@@ -542,8 +567,9 @@ const server = http.createServer(async(req,res)=>{
           if (user.role !== 'admin') fail(user ? 403 : 401,'仅管理员可操作演示事件。');
           return json(200,await handleScenarioEvent(user,spaceId,body));
         }
-        enterSpace(state,user.id,spaceId);
-        commit(structuredClone(state),user.id);
+        const space = getSpace(state,spaceId);
+        if (!space || space.id !== spaceId) fail(404,'演示空间不存在。');
+        switchSpace(structuredClone(state),user,space);
         return json(200,{space:spaceSummary(getSpace(state,spaceId))});
       }
       if (path==='/api/demo/spaces') {
@@ -551,7 +577,7 @@ const server = http.createServer(async(req,res)=>{
         const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0,40) : '演示空间';
         const next = structuredClone(state);
         const space = createSpace(next,{label,createdBy:user.id,now:new Date().toISOString()});
-        commit(next,user.id);
+        switchSpace(next,user,space);
         return json(201,{space:spaceSummary(getSpace(state,space.id))});
       }
       switch (path) {

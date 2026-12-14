@@ -41,18 +41,7 @@ async function ensureDemoConsole() {
 
 /* 场景事件之后，重新拉取看板与助手视图，让变化卡片立刻出现在对话里。 */
 async function refreshViews() {
-  const generation = ++boardGeneration;
-  try {
-    if (route === 'board') {
-      board = await api('my-board');
-      if (generation === boardGeneration) renderOrders();
-      return;
-    }
-    if (route === 'assistant') {
-      const data = await api('assistant');
-      if (generation === boardGeneration) mountAssistant(main, {api, esc, rm, data, isCurrent: () => boardGeneration === generation});
-    }
-  } catch {}
+  if (route === 'board' || route === 'assistant') await openRoute();
 }
 
 function notify(message, error=false) {

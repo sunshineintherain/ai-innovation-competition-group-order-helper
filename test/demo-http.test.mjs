@@ -76,11 +76,23 @@ test('演示接口：鉴权、空间隔离、事件生效与变更卡片', async
   assert.equal(memberSession.isAdmin, false);
   assert.deepEqual(memberSession.merchants, []);
   assert.deepEqual(memberSession.eventTypes, []);
+  assert.deepEqual(memberSession.spaces, []);
+  const message = text => member('/api/assistant', {type:'message', messageId:crypto.randomUUID(), text});
+  const original = await message('Lunch Set from Demo Café, budget RM25, preferred pickup 12:30');
+  await member('/api/demo/enter', {code:123}, 400);
+  await member('/api/demo/enter', {code:'000000'}, 404);
+  assert.equal((await member('/api/demo/session')).space, null);
 
   // 同学进入空间
-  await member(`/api/demo/spaces/${spaceId}/enter`, {});
+  await member('/api/demo/enter', {code:' '+created.space.code.toLowerCase()+' '});
+  await member('/api/demo/enter', {code:'000000'}, 404);
   const entered = await member('/api/demo/session');
   assert.equal(entered.space.id, spaceId);
+  assert.deepEqual(entered.spaces, []);
+  assert.equal((await member('/api/assistant')).chat, null);
+  const demo = await message('One milk tea under RM12 at 18:30');
+  assert.ok(original.chat.id);
+  assert.notEqual(demo.chat.id, original.chat.id);
 
   // 真实事件：庭院茶屋 Oolong Milk Tea 涨价到 RM8.00
   const before = JSON.parse(await readFile(file, 'utf8'));
@@ -124,4 +136,19 @@ test('演示接口：鉴权、空间隔离、事件生效与变更卡片', async
     '进入空间后应看到比赛目录');
   assert.ok(!board.merchants.some(merchant => merchant.id === 'cafe'),
     '不该看到正式网站的目录');
+
+  await member('/api/demo/leave', {});
+  await member('/api/demo/leave', {});
+  await member('/api/logout', {});
+  const again = client();
+  await again('/api/login', {name:'Alex', password:'demo-pass-1234'});
+  const restored = await again('/api/assistant');
+  assert.equal(restored.space, null);
+  assert.equal(restored.chat.id, original.chat.id);
+  assert.deepEqual(restored.merchants.map(m=>m.id), original.merchants.map(m=>m.id));
+  assert.equal((await admin('/api/demo/session')).space.id, spaceId);
+  await admin('/api/demo/leave', {});
+  assert.equal((await admin('/api/demo/session')).space, null);
+  await again(`/api/demo/spaces/${spaceId}/enter`, {});
+  assert.equal((await again('/api/assistant')).chat.id, demo.chat.id);
 });

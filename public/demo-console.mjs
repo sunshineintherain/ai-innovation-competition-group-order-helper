@@ -125,10 +125,11 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
             <label>空间名称<input type="text" data-space-label maxlength="40" placeholder="评委 A"></label>
             <button type="submit" class="btn small">创建空间 / Create</button>
           </form>` : ''}
-          ${isAdmin() ? `<form class="demo-space-form" data-space-enter>
-            <label>空间代码<input type="text" data-space-code maxlength="12" placeholder="AB12CD"></label>
+          <form class="demo-space-form" data-space-enter>
+            <label>空间代码 / Space code<input type="text" data-space-code required maxlength="6" autocomplete="off" placeholder="AB12CD"></label>
             <button type="submit" class="btn small">进入空间 / Enter</button>
-          </form>` : ''}
+          </form>
+          ${space ? '<button type="button" class="btn small" data-space-leave>退出空间 / Leave space</button>' : ''}
           ${isAdmin() && spaces.length ? `<p class="demo-space-list">现有空间：${spaces.map(item =>
             `<span class="demo-space-chip">${esc(item.code)} · ${esc(item.label)}（${esc(item.participantCount ?? 0)} 人）</span>`).join('')}</p>` : ''}
           ${!isAdmin() ? '<p class="demo-console-note">事件由评委在控制台触发；你可以在这里看到空间代码与事件记录。</p>' : ''}
@@ -257,9 +258,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
       return;
     }
     try {
-      const result = await api('demo/spaces', {label});
-      const space = result?.space;
-      if (space?.id) await api(`demo/spaces/${encodeURIComponent(space.id)}/enter`, {});
+      await api('demo/spaces', {label});
       await refresh();
       await onChanged?.();
     } catch (error) {
@@ -267,17 +266,11 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
     }
   }
 
-  async function enterSpace(event) {
-    event.preventDefault();
+  async function changeSpace(leave) {
     setGlobalError('');
-    const code = (root.querySelector('[data-space-code]')?.value ?? '').trim().toUpperCase();
-    const space = (state?.spaces ?? []).find(item => String(item.code).toUpperCase() === code);
-    if (!space) {
-      setGlobalError(code ? `找不到空间代码 ${code}。` : '请先输入空间代码。');
-      return;
-    }
     try {
-      await api(`demo/spaces/${encodeURIComponent(space.id)}/enter`, {});
+      if (leave) await api('demo/leave', {});
+      else await api('demo/enter', {code:root.querySelector('[data-space-code]').value.trim()});
       await refresh();
       await onChanged?.();
     } catch (error) {
@@ -291,6 +284,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
   }, true);
 
   root.addEventListener('click', event => {
+    if (event.target.closest('[data-space-leave]')) return changeSpace(true);
     const trigger = event.target.closest('[data-fire]');
     if (!trigger) return;
     fire(trigger.dataset.fire);
@@ -321,7 +315,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
     }
     if (event.target.matches('[data-space-enter]')) {
       event.preventDefault();
-      enterSpace(event);
+      changeSpace(false);
     }
   });
 
