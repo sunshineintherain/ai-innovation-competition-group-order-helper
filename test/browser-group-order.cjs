@@ -98,6 +98,8 @@ function startMockModel() {
   return server;
 }
 
+// 只看本站的 cookie：环境里的代理/扩展可能塞进第三方 cookie，那与本站无关。
+const appCookies = async context => (await context.cookies()).filter(cookie => /localhost|127\.0\.0\.1/.test(cookie.domain));
 async function run() {
   const directory = mkdtempSync(join(tmpdir(),'campus-group-order-browser-'));
   const stateFile = join(directory,'board.json');
@@ -231,7 +233,7 @@ async function run() {
     const [identityA,identityB]=await Promise.all([api(a,'me'),api(b,'me')]);
     assert.deepEqual([identityA.data.user.name,identityB.data.user.name],names.slice(0,2));
     assert.equal(identityA.cache,'no-store');
-    assert.deepEqual(await context.cookies(),[]);
+    assert.deepEqual(await appCookies(context),[]);
     console.log('PASS 同浏览器配置文件双标签页分别保持 A/B 身份，刷新后一致。');
 
     // 2. Fallback check in non-real-model mode (503 on first turn -> explicit degradation -> retry recovers).

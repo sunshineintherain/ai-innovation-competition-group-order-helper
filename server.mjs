@@ -29,14 +29,20 @@ import {createExecutionRegistry} from './decision-progress.mjs';
 import {runNaturalTurn, syncNatural, ensureDraft, naturalView, redactText} from './natural-assistant.mjs';
 import {completedContacts} from './order-contacts.mjs';
 import {multiAction, multiView, reconcileMultiOrders} from './multi-orders.mjs';
+import {applyReplanResult} from './natural-assistant.mjs';
+import {createSpace, getSpace, listSpaces, enterSpace, scopedState} from './demo-space.mjs';
+import {applyEvent, EVENT_TYPES} from './demo-scenario.mjs';
+import {analyzeImpact, planReplan, createReplanGuard, summaryFingerprint} from './replanner.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 mkdirSync(dirname(store), {recursive:true});
 const previous = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : seed();
 function initialize(legacy) {
-  return {legacy, accounts:[], members:initialBoard(legacy), agent:initialAgent()};
+  return {legacy, accounts:[], members:initialBoard(legacy), agent:initialAgent(), spaces:{}, spaceMembers:{}};
 }
 let state = previous.legacy ? previous : initialize(previous);
+state.spaces ??= {};
+state.spaceMembers ??= {};
 function commit(next, actorId) {
   reconcileMultiOrders(next);
   syncNatural(next, actorId);
@@ -52,6 +58,164 @@ function advance() {
   const next = structuredClone(state);
   const changed = advanceMember(next.members);
   if (tick(next.legacy) || changed) commit(next);
+}
+/* ------------------------------------------------------------------ competition demo mode */
+// 比赛演示模式：可关可开；关闭后不提供任何演示接口。
+const demoModeEnabled = process.env.CAMPUS_DEMO_MODE !== '0';
+const replanGuard = createReplanGuard();
+const notifiedSummaries = new Map();
+
+function spaceFor(user) {
+  const spaceId = state.spaceMembers?.[user.id];
+  return spaceId ? getSpace(state, spaceId) : null;
+}
+function latestSpace() {
+  const spaces = listSpaces(state);
+  return spaces.length ? getSpace(state, spaces[spaces.length - 1].id) : null;
+}
+function scopedFor(user) {
+  const space = spaceFor(user);
+  return space ? (scopedState(state, space.id) ?? state) : state;
+}
+function scopedCommit(user, fn) {
+  const space = spaceFor(user);
+  if (!space) {
+    const next = structuredClone(state);
+    const out = fn(next) ?? {};
+    if (out.commit) commit(next, user.id);
+    return out.result;
+  }
+  // 空间内的写入必须落在空间看板上，不能污染正式网站或其他空间。
+  const next = structuredClone(state);
+  const view = scopedState(next, space.id) ?? next;
+  const out = fn(view) ?? {};
+  if (out.commit) {
+    next.assistant = view.assistant;
+    next.spaces[space.id].board = view.members.demo;
+    commit(next, user.id);
+  }
+  return out.result;
+}
+function participantSummaries(space) {
+  const board = space?.board;
+  if (!board) return [];
+  return board.requests.map(request => ({
+    requestId: request.id,
+    alias: request.alias,
+    merchantId: request.merchant,
+    itemId: request.item,
+    time: request.earliest,
+  }));
+}
+function spaceSummary(space) {
+  if (!space) return null;
+  return {
+    id: space.id,
+    code: space.code,
+    label: space.label,
+    createdAt: space.createdAt,
+    eventCount: (space.events ?? []).length,
+    participants: participantSummaries(space),
+  };
+}
+function demoSession(user) {
+  const isAdmin = user.role === 'admin';
+  const space = spaceFor(user) ?? (isAdmin ? latestSpace() : null);
+  const board = space?.board;
+  const merchants = board
+    ? board.directories[board.mode].map(merchant => ({
+        id: merchant.id,
+        name: merchant.name,
+        fee: merchant.fee,
+        slots: merchant.pickupSlots ?? [],
+        items: (merchant.items ?? []).map(item => ({
+          id: item.id, name: item.name, price: item.price, stock: item.stock ?? null,
+        })),
+        offers: (merchant.offers ?? []).map(offer => ({
+          id: offer.id, name: offer.name, end: offer.end ?? null,
+        })),
+      }))
+    : [];
+  return {
+    enabled: demoModeEnabled,
+    isAdmin,
+    space: spaceSummary(space),
+    spaces: isAdmin ? listSpaces(state) : [],
+    merchants: isAdmin ? merchants : [],
+    participants: isAdmin ? participantSummaries(space) : [],
+    events: (space?.events ?? []).slice(-20).reverse().map(event => ({
+      id: event.id, seq: event.seq, type: event.type, summary: event.summary, at: event.at,
+    })),
+    eventTypes: isAdmin ? EVENT_TYPES : [],
+  };
+}
+async function runReplans(event, spaceId) {
+  const space = getSpace(state, spaceId);
+  if (!space) return;
+  const members = Object.entries(state.spaceMembers ?? {}).filter(([, id]) => id === spaceId);
+  for (const [accountId] of members) {
+    const account = state.accounts.find(item => item.id === accountId) ??
+      (administrator().id === accountId ? administrator() : null);
+    if (!account) continue;
+    const draft = state.assistant?.[accountId];
+    if (!draft) continue;
+    const key = spaceId + ':' + accountId;
+    const begun = replanGuard.begin(key, event.seq);
+    if (!begun.ok) continue;
+    try {
+      const scoped = scopedState(state, spaceId);
+      const impact = analyzeImpact({state: scoped, user: account, draft, effects: event.effects});
+      // 与当前任务无关的事件不触发重新规划。
+      if (!impact.affected) continue;
+      if (replanGuard.seen(event.id, key)) continue;
+      const plan = planReplan({
+        state: scoped, user: account, draft, effects: event.effects, event,
+        limits: {maxTools: 8, timeoutMs: 4000},
+      });
+      if (!plan) continue;
+      // 规划期间来了更新的事件，这次结果作废。
+      if (replanGuard.isStale(key, event.seq)) continue;
+      const fingerprint = summaryFingerprint(plan);
+      if (notifiedSummaries.get(key) === fingerprint) continue;
+      const change = {
+        id: 'chg_' + event.seq + '_' + accountId,
+        eventSeq: event.seq,
+        language: plan.summary?.language ?? 'en',
+        whatHappened: plan.summary?.whatHappened ?? '',
+        previousPlan: plan.previousPlan ?? null,
+        newPlan: plan.newPlan ?? null,
+        whatChanged: plan.whatChanged ?? [],
+        whatStayedTheSame: plan.whatStayedTheSame ?? [],
+        nextActions: plan.nextActions ?? [],
+        options: (plan.options ?? []).map(option => ({
+          ref: option.ref, store: option.store, product: option.product, quantity: option.quantity,
+          pickup: option.pickup, pay: option.pay, savings: option.savings,
+          matchStatus: option.matchStatus, type: option.type,
+        })),
+      };
+      const next = structuredClone(state);
+      applyReplanResult(next, account, {...plan, change});
+      commit(next, accountId);
+      replanGuard.markSeen(event.id, key);
+      notifiedSummaries.set(key, fingerprint);
+    } finally {
+      replanGuard.finish(key, begun.token);
+    }
+  }
+}
+async function handleScenarioEvent(user, spaceId, body) {
+  const space = getSpace(state, spaceId);
+  if (!space) fail(404, '演示空间不存在。');
+  const next = structuredClone(state);
+  const result = applyEvent(next, spaceId, {
+    type: body.type,
+    target: body.target,
+    expectedSeq: body.expectedSeq,
+  }, {actorId: user.id, now: new Date().toISOString()});
+  if (!result.ok) return {ok: false, error: result.error, reason: result.reason ?? ''};
+  commit(next, user.id);
+  await runReplans(result.event, spaceId);
+  return {ok: true, event: result.event, space: spaceSummary(getSpace(state, spaceId))};
 }
 const sessions = new Map();
 const ttl = 12 * 3600000;
@@ -78,7 +242,7 @@ function startSession(req, account) {
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp'};
 const judge=competitionHandler(store+'.competition');
 const staticFiles = new Map([['/','public/home.html'],['/admin-demo','public/index.html'],['/demo','public/competition.html'],['/competition','public/competition.html']]);
-for (const name of ['competition.css','competition.mjs','app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp'])
+for (const name of ['competition.css','competition.mjs','app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp','demo-console.mjs'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
@@ -98,7 +262,8 @@ async function readBody(req) {
 }
 function myBoard(user) {
   const provider = state.agent.providers.find(p=>p.id===state.agent.activeId && p.enabled);
-  return {...memberView(state.members,user,(board,group)=>completedContacts(state,user,board,group)),
+  const scoped = scopedFor(user);
+  return {...memberView(scoped.members,user,(board,group)=>completedContacts(scoped,user,board,group)),
     mode:provider ? '云端模型 · '+provider.name : '离线解析'};
 }
 function migrateOldDraft(user) {
@@ -109,7 +274,10 @@ function migrateOldDraft(user) {
 }
 function assistantBoard(user) {
   migrateOldDraft(user);
-  return {...assistantView(state,user),merchants:[...availableMerchants(state.members.demo),...availableMerchants(state.members.live)]};
+  const scoped = scopedFor(user);
+  return {...assistantView(scoped,user),
+    merchants:[...availableMerchants(scoped.members.demo),...availableMerchants(scoped.members.live)],
+    space: spaceSummary(spaceFor(user))};
 }
 const naturalBusy=new Map();
 const assistantProgress=createExecutionRegistry();
@@ -154,11 +322,25 @@ async function handleNaturalMessage(req,user,body) {
   const progress=assistantProgress.start(user.id,body.messageId);
   const promise=runNaturalTurn({
     user,text,messageId:body.messageId,action,promptConfig,requireCheckout:true,language:body.language,progress,
-    read:()=>{ advance(); return state; },
+    read:()=>{ advance(); return scopedFor(user); },
     write:(fn)=>{
+      const space = spaceFor(user);
+      if (!space) {
+        const next=structuredClone(state);
+        const out=fn(next);
+        if (out.commit) commit(next,user.id);
+        return out.result;
+      }
       const next=structuredClone(state);
-      const out=fn(next) ?? {};
-      if (out.commit) commit(next,user.id);
+      const view=scopedState(next,space.id) ?? next;
+      const out=fn(view);
+      if (out.commit) {
+        // 视图是对 next 的浅拷贝：草稿如果在视图里新建（比如第一次对话），
+        // 必须带回 next，否则刷新后对话就丢了。
+        next.assistant=view.assistant;
+        next.spaces[space.id].board=view.members.demo;
+        commit(next,user.id);
+      }
       return out.result;
     },
     model,
@@ -338,9 +520,33 @@ const server = http.createServer(async(req,res)=>{
       if (path==='/api/assistant') return json(200,assistantBoard(user));
       if (path==='/api/admin') return json(200,adminAgent(state.agent));
       if (path==='/api/admin/demo-prompt') return json(200,{prompt:demoMerchantPrompt,active:!!state.agent.activeId});
+      if (path==='/api/demo/session') {
+        if (!demoModeEnabled) fail(404,'比赛演示模式未开启。');
+        return json(200,demoSession(user));
+      }
       if (path==='/api/state') return json(200,view(state.legacy));
     }
     if (body) {
+      const demoRoute = path.match(/^\/api\/demo\/spaces\/([A-Za-z0-9_-]+)\/(events|enter)$/);
+      if (demoRoute) {
+        if (!demoModeEnabled) fail(404,'比赛演示模式未开启。');
+        const spaceId = demoRoute[1];
+        if (demoRoute[2] === 'events') {
+          if (user.role !== 'admin') fail(user ? 403 : 401,'仅管理员可操作演示事件。');
+          return json(200,await handleScenarioEvent(user,spaceId,body));
+        }
+        enterSpace(state,user.id,spaceId);
+        commit(structuredClone(state),user.id);
+        return json(200,{space:spaceSummary(getSpace(state,spaceId))});
+      }
+      if (path==='/api/demo/spaces') {
+        if (user.role !== 'admin') fail(user ? 403 : 401,'仅管理员可创建演示空间。');
+        const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0,40) : '演示空间';
+        const next = structuredClone(state);
+        const space = createSpace(next,{label,createdBy:user.id,now:new Date().toISOString()});
+        commit(next,user.id);
+        return json(201,{space:spaceSummary(getSpace(state,space.id))});
+      }
       switch (path) {
         case '/api/multi-orders': {
           const next = structuredClone(state);
@@ -370,9 +576,10 @@ const server = http.createServer(async(req,res)=>{
         case '/api/my-parse':
           return json(200,await parseIntent(state.agent,body,parseSnapshot(user,body),{draft:path==='/api/admin/trial'}));
         case '/api/my-action': {
-          const next = structuredClone(state);
-          memberAction(next.members,user,body,{requireDelivery:true});
-          commit(next,user.id);
+          scopedCommit(user, next => {
+            memberAction(next.members,user,body,{requireDelivery:true});
+            return {commit:true};
+          });
           return json(200,myBoard(user));
         }
         case '/api/preview': return json(200,validateCatalog(body.raw));

@@ -6,9 +6,11 @@ const {join} = require('node:path');
 const assert = require('node:assert/strict');
 const {launchBrowser} = require('./browser-members.cjs');
 
+// 只看本站的 cookie：环境里的代理/扩展可能塞进第三方 cookie，那与本站无关。
+const appCookies = async context => (await context.cookies()).filter(cookie => /localhost|127\.0\.0\.1/.test(cookie.domain));
 async function run() {
   const directory = mkdtempSync(join(tmpdir(), 'campus-tabs-'));
-  const child = spawn(process.execPath, ['server.mjs'], {windowsHide:true,
+  const child = spawn(process.execPath, ['server.mjs'], {cwd:require('node:path').resolve(__dirname,'..'),windowsHide:true,
     env:{...process.env, PORT:'0', CAMPUS_STATE:join(directory,'board.json'), CAMPUS_AUTH_DIAGNOSTICS:'1'},
     stdio:['ignore','pipe','inherit']});
   let context;
@@ -61,7 +63,7 @@ async function run() {
     assert.deepEqual([await whoAmI(a),await whoAmI(b)],['TabsSwitch','TabsB']);
     await b.reload();
     await waitUser(b,'TabsB');
-    assert.deepEqual(await context.cookies(),[]);
+    assert.deepEqual(await appCookies(context),[]);
     assert.ok(identities.get(a).includes('TabsA') && identities.get(b).includes('TabsB'));
     console.log('PASS same BrowserContext with two tabs preserved A/B after reload, A logout and A account switch.');
   } finally {

@@ -54,6 +54,30 @@ const chinese = '一二三四五六七八九';
 const PHONE_INTL_RX = /\+\d[\d ().-]{6,}\d/g;
 const PHONE_BARE_RX = /(?<!\d)(?<![\da-fA-F]-[\da-fA-F]{0,2})(?:01\d[- ]?\d{3,4}[- ]?\d{4}|1[3-9]\d[- ]?\d{4}[- ]?\d{4})(?!\d)/g;
 const EXTERNAL_URL_RX = /https?:\/\/\S+/gi;
+// 用户把取餐时间说成一个区间（6:30 到 6:45）还是说死（只能 6:30）？
+// 任务约束里已经记下了这个窗口，重新规划必须照它来，不能偷偷放宽。
+function minuteOf(value) {
+  const match = String(value ?? '').match(/^(\d{1,2}):([0-5]\d)$/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  if (hours > 23) return null;
+  return hours * 60 + Number(match[2]);
+}
+export function pickupTolerance(task) {
+  const constraint = task?.constraints?.time;
+  const earliest = minuteOf(constraint?.earliest);
+  const latest = minuteOf(constraint?.latest);
+  if (earliest == null || latest == null) return null;
+  return Math.max(0, Math.min(60, latest - earliest));
+}
+
+// 一句话是不是英文：英文场景（比赛演示）必须用英文回复。
+export function isEnglishText(text) {
+  const value = String(text ?? '');
+  const cjk = (value.match(/[\u4e00-\u9fa5]/g) ?? []).length;
+  const latin = (value.match(/[A-Za-z]/g) ?? []).length;
+  return latin >= 3 && latin > cjk;
+}
 const RM_AMOUNT_RX = /RM\s*(\d+(?:\.\d{1,2})?)/gi;
 // 内部标注只给模型看，绝不能漏到给用户看的话里。
 const INTERNAL_ANNOTATION_RX = /\[\s*(?:报价卡|系统通知|取餐提醒|内部标注|提示)\s*[:：][^\]]*\]|【\s*(?:系统通知|报价卡|取餐提醒)\s*】/g;
@@ -391,6 +415,7 @@ export function ensureDraft(state, user) {
     known: {},
     presented: [],
     pending: null,
+    invalidated: Array.isArray(previous?.invalidated) ? previous.invalidated.slice(-24) : [],
     orderId: previous?.orderId,
     messageIds: previous?.messageIds ?? [],
     writes: {},
@@ -472,6 +497,54 @@ export function syncNatural(state, actorId) {
   }
 }
 
+/* ------------------------------------------------------------------ re-planning */
+
+/**
+ * 把一次「重新规划」的结果落到某个同学的对话草稿上：
+ * 失效的报价标记为不可提交，新方案登记为已知报价并可展示，最后写入一张变化说明卡片。
+ * 这里只改对话状态，不做任何下单、加入或取消。
+ */
+export function applyReplanResult(state, user, result) {
+  if (!result || result.affected !== true) return {changed: false};
+  const draft = ensureDraft(state, user).draft;
+  const now = new Date().toISOString();
+  const invalidated = Array.isArray(draft.invalidated) ? [...draft.invalidated] : [];
+  for (const entry of result.invalidated ?? []) {
+    if (!entry?.ref) continue;
+    if (!invalidated.some(item => item.ref === entry.ref)) {
+      invalidated.push({ref: entry.ref, reason: entry.reason ?? '', at: now});
+    }
+  }
+  draft.invalidated = invalidated.slice(-24);
+
+  const known = {...draft.known};
+  const options = result.options ?? [];
+  for (const entry of options) {
+    if (entry?.option?.ref) known[entry.option.ref] = entry.option;
+  }
+  const newOption = options.find(entry => entry?.ref === result.newPlan?.ref)?.option;
+  if (newOption?.ref) known[newOption.ref] = newOption;
+  draft.known = known;
+
+  const presented = new Set(draft.presented ?? []);
+  for (const entry of options) if (entry?.option?.ref) presented.add(entry.option.ref);
+  if (newOption?.ref) presented.add(newOption.ref);
+  draft.presented = [...presented].slice(-24);
+
+  draft.pending = newOption?.ref ? {kind: 'option', ref: newOption.ref} : null;
+  draft.history = [
+    ...(draft.history ?? []),
+    {
+      role: 'change',
+      text: result.summary?.whatHappened ?? '',
+      change: result.change ?? result,
+      cards: [],
+    },
+  ].slice(-40);
+  draft.revision = (draft.revision ?? 0) + 1;
+  return {changed: true, draft};
+}
+
 /* ------------------------------------------------------------------ view */
 
 function checkoutSlots(state, option) {
@@ -489,11 +562,13 @@ export function naturalView(state, user, draft) {
     text: entry.text,
     ...(entry.textEn ? {textEn:entry.textEn} : {}),
     kind: entry.kind,
+    ...(entry.change ? {change: entry.change} : {}),
     cards: (entry.cards ?? []).map(card=>{
       const snap=draft.known?.[card.ref];
-      const invalid=card.invalid || (!!draft.task && (!snap || snap.taskRevision!==draft.task.revision ||
+      const expired=(draft.invalidated??[]).find(item=>item.ref===card.ref);
+      const invalid=card.invalid || !!expired || (!!draft.task && (!snap || snap.taskRevision!==draft.task.revision ||
         (!assessOption(draft.task,snap,state).allowed && snap.matchStatus!=='approval_required') || revalidate(state,user,snap).status!=='available'));
-      return {...publicCard(card),invalid};
+      return {...publicCard(card),invalid,invalidReason:expired?.reason??''};
     }).filter(Boolean),
   }));
   if (draft.version !== 2 && draft.message) history.push({role: 'assistant', text: draft.message, cards: []});
@@ -521,6 +596,7 @@ export function naturalView(state, user, draft) {
     whatIf: draft.whatIf?.expiresAt>Date.now() && draft.whatIf.baseRevision===draft.task?.revision ? {
       ...draft.whatIf.preview,id:draft.whatIf.id,status:'pending',expiresAt:draft.whatIf.expiresAt,
     } : null,
+    invalidatedRefs: (draft.invalidated ?? []).map(entry => entry.ref),
     modelStatus: draft.modelStatus,
     modelNote: draft.modelNote,
     retryText: draft.modelStatus === 'fallback' ? draft.lastUserText : undefined,
@@ -554,8 +630,13 @@ function localChanges(text, prefs, state) {
   const qty = text.match(/(?:^|[^第\d一二三四五六七八九])([1-9]\d?|[一二两三四五六七八九])\s*(?:杯|份|碗|个)(?!\s*[钱块])/);
   if (budget) changes.budget = Math.round(Number(budget[1]) * 100);
   if (qty) changes.quantity = Number(qty[1]) || (qty[1] === '两' ? 2 : chinese.indexOf(qty[1]) + 1);
-  if (/奶茶|milk tea|boba/i.test(text)) changes.product = '奶茶';
   const shops = modes.flatMap(mode => state.members[mode].directories[mode]);
+  if (/奶茶|milk tea|boba/i.test(text)) {
+    // 品类归一要跟着目录语言走：中文目录记「奶茶」，英文目录（比赛演示用的就是英文店名）
+    // 记 milk tea，否则会把英文目录永远匹配不上。
+    const chineseCatalog = shops.some(shop => shop.items.some(item => /[\u4e00-\u9fa5]/.test(item.name)));
+    changes.product = chineseCatalog ? '奶茶' : 'milk tea';
+  }
   const store = shops.find(shop => text.toLowerCase().includes(shop.name.toLowerCase()));
   if (store) {
     changes.merchant = store.name;
@@ -1271,8 +1352,13 @@ function historyMessages(draft) {
       : {
           role: 'assistant',
           content:
-            (entry.role === 'notice' ? '【系统通知】' : '') +
+            (entry.role === 'notice' ? '【系统通知】' : entry.role === 'change' ? '【方案变化】' : '') +
             redactText(entry.text) +
+            (entry.change?.whatChanged?.length
+              ? '（变化：' + entry.change.whatChanged
+                  .map(change => change.label + ' ' + change.before + ' → ' + change.after)
+                  .join('；') + '）'
+              : '') +
             (entry.cards?.length
               ? ` [报价卡：${entry.cards.map(card => card.ref + ' ' + card.store + ' ' + card.product + (card.addons?.length ? '+' + card.addons.map(a => a.name).join('+') : '')).join('；')}]`
               : ''),
@@ -1514,6 +1600,14 @@ export async function runNaturalTurn({
       if (hesitation.test(text) || questionOnly(text)) {
         return {ok: false, error: 'not_authorized', detail: '用户这句话是在犹豫或提问，不能办理。请回答问题或等待用户明确同意'};
       }
+    }
+    const invalidated = (start.invalidated ?? []).find(entry => entry.ref === args.ref);
+    if (invalidated) {
+      return {
+        ok: false,
+        error: 'quote_invalidated',
+        detail: invalidated.reason ?? '这个方案已经失效了，请用新的方案。',
+      };
     }
     let snap;
     if (op === 'start' || op === 'join') {
@@ -1956,6 +2050,10 @@ export async function runNaturalTurn({
       return {message:writeMessage('cancel',result),show:[]};
     }
     if (op === 'select') {
+      const dead = (start.invalidated ?? []).find(entry => entry.ref === action.ref);
+      if (dead) {
+        return {message: (dead.reason ?? '这张报价卡已经失效了。') + ' 下面是重新算好的新方案。', show: []};
+      }
       const snap = start.known[action.ref];
       if (!snap || !start.presented.includes(action.ref)) {
         return {message: say('这张报价卡已过期，我按你的条件重新查一下吧。你想喝点或吃点什么？',
@@ -2116,8 +2214,12 @@ export async function runNaturalTurn({
     const known = {...draft.known, ...turn.known};
     // 模型偶尔只把价格写进话里、忘了挂报价卡。只要店名和金额都出现在回复里，
     // 就说明用户确实看到了报价：这张卡算「已展示」，别再拦着不让他下单。
+    // 但「同一家店同一个价位」不等于「用户看到过这个方案」：回复里说的是 19:30
+    // 的无糖茶，不能替 19:00 的那张卡作证。取餐时间对不上、文案里也没提这个时段的，
+    // 就不能算已展示，否则用户没见过的卡会混进可下单的报价里。
     const quoted = Object.values(known)
       .filter(option => {
+        if (turn.prefs.time && option.time !== turn.prefs.time && !committed.message.includes(option.time)) return false;
         const named = committed.message.includes(option.store) ||
           (option.store.length >= 2 && committed.message.includes(option.store.slice(0, 2)));
         if (!named) return false;
@@ -2155,6 +2257,8 @@ export async function runNaturalTurn({
     draft.known = Object.fromEntries(Object.entries(known).filter(([ref]) => keep.has(ref)).slice(-48));
     draft.presented = presented;
     draft.prefs = taskPrefs(draft.task);
+    // 任务约束是唯一真相：拒绝加购由 task 记着，重规划直接读 task，不往 prefs 里塞私货。
+    if (draft.task?.constraints?.acceptAddons?.value === false) draft.prefs.noAddons = true;
     draft.pending = pending;
     if(pending || (draft.plan?.selected.length && draft.plan.selected.every(option=>option.matchStatus==='approval_required')))
       onProgress('waiting_for_approval','waiting');

@@ -19,11 +19,12 @@ function createTestAdmin(stateFile) {
 async function launchBrowser(profile) {
   const bundled = path.resolve(path.dirname(process.execPath),'../node_modules/playwright');
   let chromium;
-  try { ({chromium} = require('playwright')); }
-  catch (error) {
-    if (error.code !== 'MODULE_NOT_FOUND') throw error;
-    ({chromium} = require(bundled));
+  // playwright-core 不带浏览器，但可以直接驱动系统装的 Chrome/Edge，所以也接受。
+  for (const name of ['playwright','playwright-core']) {
+    try { ({chromium} = require(name)); break; }
+    catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
   }
+  if (!chromium) ({chromium} = require(bundled));
   const channel = process.env.BROWSER_CHANNEL;
   const executablePath = channel ? undefined : [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && fs.existsSync(p));
