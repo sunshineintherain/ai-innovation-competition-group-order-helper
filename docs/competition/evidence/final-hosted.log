@@ -1,0 +1,21 @@
+1 ready compare undefined 1882 [] 1200 Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Request to join at 18:30 to
+2 ready compare undefined 1759 [] 1200 Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Starting this group opens a
+3 ready hold undefined 1612 [] 1200 I kept your plan unchanged.
+4 ready review undefined 1678 [] 1200 Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Solo quote. Review and sele
+5 ready review undefined 1626 [] 1200 Join Alex · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM6.50 · save RM3.00 · Free delivery f
+6 ready review undefined 1581 [] 1200 Join Alex · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM6.50 · save RM3.00 · Free delivery f
+7 ready review undefined 2039 [ 'confirm' ] 1200 Daniel · Palm Tea · Milk Tea · 19:00 · Library Plaza · RM6.50 · Waiting for your confirmation. Revie
+8 ready compare undefined 1811 [] 100 No match within your RM1.00 budget. The 18:30 quote of RM6.50 meets your deadline but exceeds your b
+9 ready simulate undefined 1788 [] 100 Preview only (requirements and orders unchanged): Original No match → Preview No match. Choose Apply
+10 ready replan undefined 1693 [] 100 No match within your RM1.00 budget. The 19:00 quote of RM9.50 meets your deadline but exceeds your b
+PASS hosted {
+  fee: 0,
+  discount: 300,
+  participants: 2,
+  groupPay: 1300,
+  groupSavings: 600,
+  pay: 650,
+  soloPay: 950,
+  saving: 300,
+  savingsPercent: 31.58
+}

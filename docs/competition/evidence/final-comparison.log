@@ -1,0 +1,34 @@
+{
+  itemSen: 650,
+  feeSen: 300,
+  thresholdSen: 1200,
+  soloSen: 950,
+  pairSen: 1300,
+  savingSen: 600,
+  percentage: '31.58'
+}
+{
+  stage: 'Initial quote',
+  feasiblePairs: 1,
+  worksheetSen: 650,
+  quoteSen: 650,
+  differenceSen: 0,
+  coreMs: 24.7
+}
+{
+  stage: 'Partner leaves',
+  feasiblePairs: 0,
+  worksheetSen: 950,
+  quoteSen: 950,
+  differenceSen: 0,
+  coreMs: 6.81
+}
+{
+  stage: 'New partner arrives',
+  feasiblePairs: 1,
+  worksheetSen: 650,
+  quoteSen: 650,
+  differenceSen: 0,
+  coreMs: 3.92
+}
+Timing covers the local rules and planner only. Human and hosted timings require separate observation.

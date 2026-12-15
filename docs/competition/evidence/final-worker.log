@@ -1,0 +1,20 @@
+✔ multiple simultaneous guests stay isolated and 101st workspace returns 429 without dropping active workspaces (304.234ms)
+✔ competition session sliding TTL, expiry 401 recovery, idempotent retries, concurrent edits and duplicate confirmation (267.174ms)
+✔ two independent Worker instances share live Agent progress via SQLite and degrade honestly on DB failure (1174.5563ms)
+✔ my-action receipt deduplication works in demo spaces and caps receipt growth (743.7923ms)
+✔ database failures return HTTP 503 with clear English messages and never delete or corrupt stored state (84.0694ms)
+✔ Sites builder fails loudly when upstream anchors or migrations drift (1711.9594ms)
+✔ guest uses saved encrypted provider through read-only tools, never passes member state (321.2183ms)
+✔ multi-person routes use the worker revision transaction for exactly one remaining item (496.0114ms)
+✔ admin keys are encrypted and English reaches the model, fallback, and sandbox (475.3036ms)
+Verified demo merchants 14 menu items 55
+✔ independent sessions, waiting list, atomic checkout, retries, contacts and restart (1988.1378ms)
+✔ deployed bundle isolates anonymous competition workspaces and authenticated scenario events (88.3282ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5279.8167

@@ -1,0 +1,124 @@
+[
+  {
+    "n": 1,
+    "input": "I want one sugar-free milk tea at 19:00. My maximum budget is RM12. Can you compare the available options and tell me how much I could save by ordering with someone else? Do not place an order yet.",
+    "status": "ready",
+    "tool": "compare",
+    "calls": 1,
+    "elapsedMs": 841,
+    "ms": 1882,
+    "reply": "Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Request to join at 18:30 to save RM3.00. Host approval is required before confirmation. No order placed.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 2,
+    "input": "I can collect it up to 30 minutes later, but I do not want any add-ons. Which option gives me the best value?",
+    "status": "ready",
+    "tool": "compare",
+    "calls": 1,
+    "elapsedMs": 834,
+    "ms": 1759,
+    "reply": "Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Starting this group opens a request. You still need a partner.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 3,
+    "input": "That sounds good, but let me ask my roommate first. Please do not place an order.",
+    "status": "ready",
+    "tool": "hold",
+    "calls": 1,
+    "elapsedMs": 741,
+    "ms": 1612,
+    "reply": "I kept your plan unchanged.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 4,
+    "input": "I would like to start this group order. Show me the final details before confirming.",
+    "status": "ready",
+    "tool": "review",
+    "calls": 1,
+    "elapsedMs": 752,
+    "ms": 1678,
+    "reply": "Start a group · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM9.50 Solo quote. Review and select Start to wait for a partner.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 5,
+    "input": "I want to join an existing milk tea order at 19:00. My budget is RM12. How much would I actually pay?",
+    "status": "ready",
+    "tool": "review",
+    "calls": 1,
+    "elapsedMs": 784,
+    "ms": 1626,
+    "reply": "Join Alex · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM6.50 · save RM3.00 · Free delivery from RM12 Host approval is required before confirmation. Budget left after this quote: RM5.50.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 6,
+    "input": "I would like to join this group. Please show me the final price and pickup arrangements.",
+    "status": "ready",
+    "tool": "review",
+    "calls": 1,
+    "elapsedMs": 744,
+    "ms": 1581,
+    "reply": "Join Alex · 1 × Milk Tea · Palm Tea · 19:00 · Library Plaza · RM6.50 · save RM3.00 · Free delivery from RM12 Host approval is required before confirmation.",
+    "orders": [],
+    "budget": 1200
+  },
+  {
+    "n": 7,
+    "input": "I approve this partner. Show me the final confirmation.",
+    "status": "ready",
+    "tool": "review",
+    "calls": 1,
+    "elapsedMs": 1148,
+    "ms": 2039,
+    "reply": "Daniel · Palm Tea · Milk Tea · 19:00 · Library Plaza · RM6.50 · Waiting for your confirmation. Review the request and select Confirm.",
+    "orders": [
+      "confirm"
+    ],
+    "budget": 1200
+  },
+  {
+    "n": 8,
+    "input": "I need one milk tea by 19:00 for at most RM1. No add-ons, no changes to my budget. Is there a match? Do not place an order.",
+    "status": "ready",
+    "tool": "compare",
+    "calls": 1,
+    "elapsedMs": 978,
+    "ms": 1811,
+    "reply": "No match within your RM1.00 budget. The 18:30 quote of RM6.50 meets your deadline but exceeds your budget by RM5.50. Requirements kept. No order placed.",
+    "orders": [],
+    "budget": 100
+  },
+  {
+    "n": 9,
+    "input": "What would happen if I increased my budget by RM2? Just compare the options without changing my current order.",
+    "status": "ready",
+    "tool": "simulate",
+    "calls": 1,
+    "elapsedMs": 865,
+    "ms": 1788,
+    "reply": "Preview only (requirements and orders unchanged): Original No match → Preview No match. Choose Apply Changes or Keep Original.",
+    "orders": [],
+    "budget": 100
+  },
+  {
+    "n": 10,
+    "input": "Find another option that meets my original requirements. Do not change my budget or place a new order without asking me.",
+    "status": "ready",
+    "tool": "replan",
+    "calls": 1,
+    "elapsedMs": 876,
+    "ms": 1693,
+    "reply": "No match within your RM1.00 budget. The 19:00 quote of RM9.50 meets your deadline but exceeds your budget by RM8.50. Requirements kept. No order placed.",
+    "orders": [],
+    "budget": 100
+  }
+]
