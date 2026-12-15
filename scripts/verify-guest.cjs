@@ -80,6 +80,7 @@ fs.mkdirSync(dir,{recursive:true});
    assert.equal(receipt.impact.groupSavings,600);
    await p.reload();
    await p.getByText('Complete',{exact:true}).waitFor();
+   assert.doesNotMatch(await p.locator('#execution-slot').innerText(),/Waiting for your approval/i);
    await shot('receipt');
    assert.equal((await swap('daniel')).orders[0].pay,650);
    assert.equal((await swap('emma')).orders.some(o=>o.status==='complete'),false);

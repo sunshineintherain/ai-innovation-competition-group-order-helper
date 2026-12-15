@@ -69,7 +69,9 @@ for (const [price,fee,waiver,solo,pay,saving,percent] of [
   const approval=chat(state,'I approve this partner. Show me the final confirmation.');
   assert.equal(approval.orders[0].status,'confirm');
   assert.match(approval.history.at(-1).text,/confirm/i);
-  const receipt=actDemo(state,{op:'confirm'}).orders[0].impact;
+  const completed=actDemo(state,{op:'confirm'});
+  assert.equal(completed.execution,null,'do not show a stale approval step on a receipt');
+  const receipt=completed.orders[0].impact;
   assert.deepEqual(receipt,{soloPay:solo,pay,groupPay:2*pay,groupSavings:2*saving,saving,savingsPercent:percent,
     participants:2,fee:waiver?0:fee,discount:waiver?fee:0});
   state.members.demo.directories.demo.find(s=>s.id==='palm-tea').fee=999;

@@ -1316,7 +1316,10 @@ function changeOrder(state, session, body, zh) {
     settled.receipt = {fee:waived ? 0 : shop.fee, discount:subtotal + shop.fee - settled.total};
     for (const reqId of group.ids ?? []) {
       const req = board.requests.find(r => r.id === reqId);
-      if (req && state.sessions[req.owner]) state.sessions[req.owner].lastPlanOption = null;
+      if (req && state.sessions[req.owner]) {
+        state.sessions[req.owner].lastPlanOption = null;
+        state.sessions[req.owner].execution = null;
+      }
     }
     session.lastPlanOption = null;
     const info = describe(board,active);
@@ -1421,6 +1424,7 @@ export function actDemo(state,body) {
       const next = structuredClone(state);
       reply = changeOrder(next,session,body,zh);
       state.members = next.members;
+      session.execution = null;
       for (const {id} of state.accounts) {
         if (id !== state.student) state.sessions[id] = next.sessions[id];
       }

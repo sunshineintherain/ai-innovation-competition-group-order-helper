@@ -83,20 +83,23 @@ export async function guestChat(state,body,id,options){
   }
   s.agent=a;
   s.retryHash=a.status==='ready'?null:hash;
-  if(a.status!=='ready')return;
+  if(a.status!=='ready'||pause)return;
   const v=viewDemo(state),q=v.quotes[0],order=v.orders.find(o=>o.status!=='complete');
   const say=(cn,en)=>zh?cn:en;
+  const prior=s.history.at(-1)?.text??'';
   let note='';
-  if(order?.status==='confirm')note=say('请核对后再确认申请。','Review the partner and price before confirming.');
+  if(order?.status==='confirm'&& !/waiting for your confirmation|等待你确认/i.test(prior))note=say('请核对后再确认申请。','Review the partner and price before confirming.');
   else if(order?.status==='pending')note=say('已申请，等待发起人批准。','Request submitted. Waiting for host approval.');
   else if(order?.status==='waiting')note=say('正在等待同伴。','Waiting for a partner.');
-  else if(q&&!v.preview){
-    if(a.focus==='pickup')note=q.time+' MYT · '+q.point+'. ';
-    if(a.focus==='savings'&&q.type==='join'&&q.soloPay>q.pay&&!q.underMinimum)
+  else if(!order&&q&&!v.preview){
+    if(a.focus==='pickup'&&q.time===v.requirements?.time?.value)note=say('符合首选取餐时间。','This matches your preferred pickup time. ');
+    const room=v.requirements?.budget-q.pay;
+    if(a.focus==='budget'&&room>=0)note=say('预算余额','Budget left after this quote: ')+'RM'+(room/100).toFixed(2)+'. ';
+    if(a.focus==='savings'&&q.type==='join'&&q.soloPay>q.pay&&!q.underMinimum&&!/save RM|节省/i.test(prior))
       note=say('预计节省','Potential saving of ')+'RM'+((q.soloPay-q.pay)/100).toFixed(2)+'. ';
-    note+=q.type==='join'?say('需要发起人批准才能成团。','The host must approve your request before the group is confirmed.'):
-      say('发起后仍需等待同伴。','Starting this group opens a request. You still need a partner.');
+    if(q.type==='join'&&!/host approval|发起人批准/i.test(prior))note+=say('需要发起人批准才能成团。','The host must approve your request before the group is confirmed.');
+    if(q.type!=='join'&&!/wait for a partner|等待搭档|host approval|发起人批准/i.test(prior))note+=say('发起后仍需等待同伴。','Starting this group opens a request. You still need a partner.');
   }
-  if(note&&s.history.at(-1)?.role==='assistant')s.history.at(-1).text+=' '+note;
+  if(note&&s.history.at(-1)?.role==='assistant')s.history.at(-1).text+=' '+note.trim();
   s.history=s.history.slice(-30);
 }
