@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = new URL('./', import.meta.url);
-const sources = ['competition-api.mjs','competition-node.mjs','competition-core.mjs','competition-data.mjs','competition-space.mjs','competition-replan.mjs','server.mjs','decision-progress.mjs','decision-comparison.mjs','what-if.mjs','auth.mjs','credentials.mjs','agent.mjs','agent-default.mjs','assistant.mjs','natural-assistant.mjs','optimizer.mjs',
+const sources = ['guest-agent.mjs','competition-api.mjs','competition-node.mjs','competition-core.mjs','competition-data.mjs','competition-space.mjs','competition-replan.mjs','server.mjs','decision-progress.mjs','decision-comparison.mjs','what-if.mjs','auth.mjs','credentials.mjs','agent.mjs','agent-default.mjs','assistant.mjs','natural-assistant.mjs','optimizer.mjs',
   'board.mjs','member-board.mjs','order-contacts.mjs','catalog.mjs','engine.mjs','intent.mjs','task-planner.mjs',
   'multi-planner.mjs','multi-orders.mjs','demo-merchant-prompt.mjs','release.mjs','launch.mjs',
   'demo-space.mjs','demo-scenario.mjs','replanner.mjs'];

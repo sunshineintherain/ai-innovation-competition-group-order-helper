@@ -12,7 +12,7 @@ const norm = value => String(value ?? '').trim().toLowerCase();
 
 function matchStatusLabel(option, lang) {
   if (!option) return lang === 'zh' ? '暂无配对' : 'No match yet';
-  if (option.type === 'join') return lang === 'zh' ? '正在加入已有拼单' : 'Joining an existing group';
+  if (option.type === 'join') return lang === 'zh' ? '可申请加入，需发起人批准' : 'Join this group · host approval required';
   if (option.estimate != null) return lang === 'zh' ? '等待同学加入' : 'Waiting for partners';
   return lang === 'zh' ? '暂无配对' : 'No match yet';
 }
@@ -84,7 +84,9 @@ function optionSatisfiesConstraints(state, account, task, prefs, option) {
     const verdict = assessOption(task, fresh, state);
     if (verdict.conflicts.some(c => c.code === 'rejected' || c.code === 'permission')) return false;
     const breaksHardRule = verdict.changes.some(c => !c.allowed && task.constraints?.[c.field]?.level === 'hard');
-    if (breaksHardRule) return false;
+    const outsideWindow = verdict.changes.some(c => c.field === 'time' && !c.allowed &&
+      (task.constraints.time?.earliest || task.constraints.time?.latest));
+    if (breaksHardRule || outsideWindow) return false;
   }
   return true;
 }

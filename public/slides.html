@@ -2,40 +2,55 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Campus Group Order Assistant · Presentation</title>
 <style>
 :root{color-scheme:light;--ink:#142f29;--accent:#00694d;--paper:#f8f6ef}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:clamp(18px,2.25vw,34px)/1.4 Arial,sans-serif}main{max-width:1440px;margin:auto}section{padding:clamp(24px,6vw,90px);min-height:93svh;display:flex;flex-direction:column;justify-content:center}section[hidden]{display:none}header{font-size:.55em;color:var(--accent);text-transform:uppercase;letter-spacing:.12em;font-weight:bold}h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.08;letter-spacing:-.035em;max-width:25ch;margin:.42em 0;font-size:clamp(36px,5.6vw,85px)}h1{font-size:clamp(50px,8.5vw,130px);max-width:16ch}p{max-width:52ch;margin:.4em 0}strong{color:var(--accent)}table{border-collapse:collapse;width:min(100%,1050px);margin:.6em 0}td,th{text-align:left;padding:.36em .45em;border-bottom:1px solid #9eb4a8}th{font-size:.7em;color:var(--accent)}tr:last-child{font-weight:bold}small{font-size:.65em;color:#345649;margin-top:1.3em;max-width:75ch}nav{display:flex;align-items:center;justify-content:flex-end;gap:1em;padding:10px clamp(16px,5vw,70px);font:15px Arial,sans-serif}button{border:1px solid #6c877a;border-radius:20px;color:var(--ink);background:transparent;padding:8px 18px;font:inherit;cursor:pointer}button:disabled{opacity:.4}a{color:var(--accent)}@media print{section,section[hidden]{display:flex;min-height:96vh;break-after:page}nav{display:none}}@media(max-width:600px){section{min-height:84svh}table{font-size:.86em}nav{justify-content:center}}
+td,th:not(:first-child){text-align:right}th[scope=row]{font-size:inherit;font-weight:inherit;color:inherit}
+section{min-height:calc(100svh - 60px);padding:clamp(20px,4vh,48px) clamp(20px,6vw,90px)}
+h2{font-size:clamp(32px,min(5.1vw,8vh),75px);max-width:unset}
+body{font-size:clamp(18px,min(2.2vw,3.7vh),34px)}
+section:first-child{background:#123e35;color:white}section:first-child :is(small,header){color:#bce9c3}
+@media(max-width:600px){table{font-size:clamp(13px,3.5vw,16px)}td,th{padding:6px 3px}h1{font-size:clamp(36px,10vw,56px)}}
+@media print{section,section[hidden]{display:flex;min-height:95vh;break-after:page}section:first-child,section:first-child :is(small,header){background:white;color:var(--ink)}}
 </style></head><body><main>
-<section><header>XMUM AI Agent Innovation Competition 2026</header>
+<section><header>XMUM AI AGENT INNOVATION COMPETITION 2026</header>
 <h1>Campus Group Order Assistant</h1>
-<p>Can two students share a lunch order, make their next class and both pay less?</p>
-<small>Demo merchant · Simulated offer · All times in Malaysia</small></section>
-<section><header>The campus lunch decision</header><h2>Fifteen minutes in common</h2>
-<p><strong>Aster</strong> finishes class at 12:20, wants a RM12 lunch set and must collect by 12:50.</p>
-<p><strong>Birch</strong> wants a RM10 rice bowl and can collect from 12:35 to 13:00.</p>
-<p>In a group chat, someone has to compare the windows, check which items count and ask everyone again when plans change.</p>
-<small>Fictional scenario at the Atrium counter · Common window 12:35–12:50</small></section>
-<section><header>Proposed solution</header><h2>One request per student</h2>
-<p>“I want the RM12 lunch set from Demo Café. I can pick it up between 12:20 and 12:50 today.”</p>
-<p>The assistant finds the catalog item and shows editable pickup details. A missing field triggers a focused question.</p>
-<p>Each new request, withdrawal or price change gives the assistant a reason to check the board again.</p>
-<small>The shared board uses fictional aliases and a listed public pickup point.</small></section>
-<section><header>Simulated offer · Demo Café</header><h2>Two lunches for RM18</h2>
-<table><thead><tr><th>Student</th><th>Best solo</th><th>Group share</th><th>Net saving</th></tr></thead><tbody><tr><td>Aster</td><td>RM12.00</td><td>RM9.82</td><td>RM2.18</td></tr><tr><td>Birch</td><td>RM10.00</td><td>RM8.18</td><td>RM1.82</td></tr><tr><td>Total</td><td>RM22.00</td><td>RM18.00</td><td>RM4.00</td></tr></tbody></table>
-<p>RM4 off RM20 in eligible items. No fee. Confirm by 12:25 for 10 minutes of preparation and pickup at 12:35.</p>
-<small>Shares follow the original item totals. Largest fractional remainders receive the remaining sen.</small></section>
-<section><header>Live demonstration</header><h2>When Birch is delayed</h2>
-<p><strong>12:55.</strong> Birch changes the earliest pickup. Aster must leave at 12:50, so the old proposal disappears.</p>
-<p><strong>12:30.</strong> Clover can collect a RM10 bowl between 12:30 and 12:45. Aster and Clover now qualify for RM4 off.</p>
-<p>Both students confirm their own price and time. The shared summary records who collects, where and when.</p>
-<small>Separate three-person test · At a RM30 threshold, RM12 + RM10 falls short. Another RM10 request unlocks RM4 off RM32.</small></section>
-<section><header>Technical implementation</header><h2>How a proposal is made</h2>
-<p><strong>Read the intent.</strong> Match English input to the catalog. The offline parser works independently of an optional local model.</p>
-<p><strong>Check the board.</strong> Find common windows, price solo and shared baskets in integer sen, then select disjoint groups with the highest total net saving.</p>
-<p><strong>Track consent.</strong> The server keeps proposal versions and confirmations. A change in terms requires a fresh confirmation.</p>
-<small>The English activity log comes from the matching and state transitions that actually ran.</small></section>
-<section><header>Evidence and pilot design</header><h2>What a pilot would measure</h2>
-<p><strong>Simulated result.</strong> One compatible pair saves RM4. A five-minute gap prevents that pair from matching.</p>
-<p><strong>Next merchant.</strong> Review an authorized public catalog, locate each offer clause, correct uncertain terms and activate the reviewed rules.</p>
-<p><strong>Pilot measures.</strong> Count confirmed groups, net savings and changes before pickup. Ask students whether the suggested window worked.</p>
-<small>Local single-board prototype · 12 active requests · Fixed-value offers · Real adoption and collection reliability remain unmeasured.</small></section>
+<p>Can Alex spend less on milk tea and still pick it up at 18:30?</p>
+<small>This demonstration uses fictional students, menus and pickup points.</small></section>
+<section><header>STUDENT COORDINATION</header>
+<h2>Who checks the bill again?</h2>
+<p>Alex has RM12 for milk tea at 18:30. Emma can also collect at 18:30.</p>
+<p>In a group chat, someone must check the pickup time and work out whether both drinks qualify for free delivery.</p>
+<p>If Emma leaves, the original price no longer applies. The assistant checks the remaining options against Alex’s limits.</p>
+<small>Palm Tea charges RM3 for delivery and waives it on eligible orders of RM12 or more.</small></section>
+<section><header>AGENT DESIGN</header>
+<h2>Who decides what Alex pays?</h2>
+<p>In live mode, the server asks the AI model to interpret Alex’s request and choose a planning step.</p>
+<p>The task planner checks pickup times and available partners. The pricing engine calculates each share in sen.</p>
+<p>Alex can preview a change before acting. If Alex asks to join, Emma must approve the request.</p>
+<small>The Sites Worker stores guest sessions separately in D1. A rules parser handles fallback requests.</small></section>
+<section><header>PALM TEA EXAMPLE</header>
+<h2>Two students save RM6 together</h2>
+<table aria-label="Palm Tea price comparison"><tr><th scope="col">Student</th><th scope="col">Solo cost</th><th scope="col">Group share</th><th scope="col">Net saving</th></tr>
+<tr><th scope="row">Alex</th><td>RM9.50</td><td>RM6.50</td><td>RM3.00</td></tr>
+<tr><th scope="row">Emma</th><td>RM9.50</td><td>RM6.50</td><td>RM3.00</td></tr>
+<tr><th scope="row">Total</th><td>RM19.00</td><td>RM13.00</td><td>RM6.00</td></tr></table><p>Two RM6.50 drinks qualify for free delivery. Ordering separately would add RM3 to each student’s bill.</p>
+<small>The saving is 31.58% of the RM19 cost of two separate orders.</small></section>
+<section><header>LIVE DEMONSTRATION</header>
+<h2>What if Emma leaves?</h2>
+<p>Alex asks for a quote. The assistant finds Emma’s group at 18:30 and shows a share of RM6.50.</p>
+<p>Emma leaves. Alex now faces RM9.50 alone and can wait for a new partner. The earlier quote expires.</p>
+<p>A new partner arrives. Alex can ask to join at RM6.50. The group still needs the host’s approval.</p>
+<small>The demonstration makes no purchases, takes no payments and sends no external messages.</small></section>
+<section><header>VALIDATION</header>
+<h2>Three checks on the quote</h2>
+<p>The planner matched the worksheet in all three cases. Alex’s quote moved from RM6.50 to RM9.50 and back to RM6.50.</p>
+<p>An 18:00 pickup meets a 19:00 deadline. RM1 cannot cover the drink.</p>
+<p>Alex’s request waits for the host. A refresh should show the same status until the host acts.</p>
+<small>These checks use synthetic data. They do not measure student demand or time saved.</small></section>
+<section><header>PILOT PROPOSAL</header>
+<h2>What would make a pilot worthwhile?</h2>
+<p>Start with one authorised menu and a public pickup point. Assign a reviewer to check prices and offer expiry.</p>
+<p>Compare the same task in chat and with the assistant. Measure elapsed time and how often the final bill differs from the quote.</p>
+<p>Before adding stores, test simultaneous requests and track model costs per confirmed group.</p>
+<small>The prototype records a simulated agreement. Merchant fulfilment remains outside its scope.</small></section>
 </main><nav aria-label="Slide navigation"><button id="prev" type="button">Previous</button><output aria-live="polite"></output><button id="next" type="button">Next</button></nav>
 <script>
 const pages=[...document.querySelectorAll('section')], prev=document.querySelector('#prev'), next=document.querySelector('#next'), output=document.querySelector('output');

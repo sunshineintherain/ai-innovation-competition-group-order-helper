@@ -25,13 +25,20 @@ const patterns=[
   ['allow_snack',/^(?:(?:如果|假如|假设|要是)(?:我|我们)?(?:再)?加(?:个|一份|一项|点)?(?:小食|零食)(?:呢|会更便宜吗|会便宜吗|能省钱吗|会怎样)?|加(?:个|一份|一项|点)?(?:小食|零食)(?:会|能)?(?:更便宜吗|便宜吗|省钱吗))$/],
 ];
 const targetBudgetPatterns=[
+  ['partner_leaves',/^(?:what if (?:my |the )?partner leaves|如果(?:我的?)?(?:搭档|伙伴|拼友)退出(?:了|呢)?)$/],
+  ['earlier_pickup',/^(?:what if i need (?:the order|it|pickup) earlier|如果我(?:要|需要)?提前取餐(?:呢)?)$/],
+  ['no_addons',/^(?:what if i (?:do not|don['’]?t) want (?:any )?add[- ]?ons?|如果我?不(?:想|要)?加购(?:呢)?)$/],
+  ['allow_store',/^what if i (?:change|switch) (?:the )?(?:merchant|store)$/],
   ['set_budget',new RegExp('^what if (?:(?:i |we )?(?:increase|raise|set|change|lower|reduce|adjust|update) (?:my |the )?budget to|(?:my |the )?budget (?:is|were|was)) (?:rm\\s*('+numeric+')|('+numeric+')(?:\\s*(?:ringgit|rm))?)$'),'money'],
   ['set_budget',new RegExp('^(?:如果|假如|假设|要是)(?:(?:我|我们)(?:把|的)?|把)?预算(?:(?:提高|增加|调高?|调低?|改|设|设定|降|降低|减|调整)(?:到|为|成)|(?:到|是|为))\\s*(?:rm\\s*)?('+numeric+')\\s*(?:马币|令吉|块|元|rm)?(?:呢|会怎样)?$'),'money'],
 ];
 
 export function parseWhatIf(text,options={}){
   if(typeof text!=='string'||text.length>180)return null;
-  const normalized=text.normalize('NFKC').toLowerCase().trim().replace(/[?！。.!]+$/u,'').replace(/\s+/g,' ');
+  const normalized=text.normalize('NFKC').toLowerCase().trim().replace(/[?！。.!]+$/u,'').replace(/\s+/g,' ')
+    .replace(/^what would happen if /,'what if ')
+    .replace(/^what if (i|we) (increase|raise)d /,'what if $1 $2 ')
+    .replace(/\? just compare (?:the )?options without changing (?:my |the )?(?:current )?order$/,'');
   const list=options?.allowTargetBudget?[...patterns,...targetBudgetPatterns]:patterns;
   for(const [kind,rx,unit] of list){
     const match=normalized.match(rx);
@@ -47,6 +54,13 @@ export function parseWhatIf(text,options={}){
 function editsFor(task,scenario){
   const {constraints:c,rejections}=task;
   switch(scenario.kind){
+    case 'no_addons': return [{field:'acceptAddons',value:false,level:'hard'}];
+    case 'partner_leaves': return [];
+    case 'earlier_pickup': {
+      const until = [c.time?.value,c.deadline?.value].filter(Boolean).sort()[0];
+      if(!until)throw new RangeError('A pickup time is needed.');
+      return [...(c.time?[{field:'time',remove:true}]:[]),{field:'deadline',value:until,exclusive:true,level:'hard'}];
+    }
     case 'raise_budget': {
       const base=c.budget?.value;
       if(!Number.isSafeInteger(base)||base+scenario.value>1000000)throw new RangeError('A known current budget is needed.');
@@ -89,7 +103,15 @@ export function runWhatIf(state,user,task,scenario,{onProgress}={}){
   const original=structuredClone(task), revised=structuredClone(task);
   for(const edit of proposedChanges)editTask(revised,edit);
   const baseline=planTask(state,user,original,{onProgress});
-  const proposed=planTask(state,user,revised,{onProgress,snackOnly:scenario.kind==='allow_snack'});
+  let simulation=state;
+  if(scenario.kind==='partner_leaves'){
+    const target=baseline.candidates.find(o=>o.type==='join');
+    if(!target)throw new RangeError('A joinable partner is needed.');
+    simulation=structuredClone(state);
+    const board=simulation.members[target.mode];
+    board.requests=board.requests.filter(r=>r.id!==target.target);
+  }
+  const proposed=planTask(simulation,user,revised,{onProgress,snackOnly:scenario.kind==='allow_snack'});
   const eligible=proposed.candidates.filter(option=>{
     if(scenario.kind==='allow_store'){
       const shop=state.members[option.mode].directories[option.mode].find(s=>s.id===option.merchant);

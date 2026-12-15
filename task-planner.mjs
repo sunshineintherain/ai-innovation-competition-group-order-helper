@@ -100,7 +100,7 @@ export function editTask(task, edit) {
   }
   const before=snapshot(task);
   if (edit.ranking) {
-    if (!['preserve','fast','price'].includes(edit.ranking)) throw Error('Invalid ranking');
+    if (!['preserve','fast','price','earliest'].includes(edit.ranking)) throw Error('Invalid ranking');
     task.ranking=edit.ranking;
   } else if (typeof edit.removeRejection==='string') {
     const removed=task.rejections.find(r=>r.id===edit.removeRejection);
@@ -113,12 +113,13 @@ export function editTask(task, edit) {
     else {
       if (!valid(key,edit.value) || !['hard','soft','unconfirmed'].includes(edit.level??'hard')) throw Error('Invalid requirement value');
       const c=entry(edit.value,edit.level??'hard');
+      if (key==='budget' && edit.locked===true)c.locked=true;
       if (key==='time') for (const bound of ['earliest','latest']) {
         if (edit[bound]!=null) { if(!timeRx.test(edit[bound])) throw Error('Invalid time range'); c[bound]=edit[bound]; }
       }
       if(c.earliest && c.latest && c.earliest>c.latest) throw Error('Invalid time range');
       if(key==='merchant' && c.level==='soft' && edit.allowAny===true)c.allowAny=true;
-      if(key==='deadline' && edit.exclusive===true)c.exclusive=true;
+      if(['deadline','earliest'].includes(key) && edit.exclusive===true)c.exclusive=true;
       task.constraints[key]=c;
     }
     if(task.clarifications)delete task.clarifications[key];
@@ -127,10 +128,12 @@ export function editTask(task, edit) {
 }
 
 const durationWords=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','thirty','forty','fifty','sixty'];
-function duration(text) {
+export function pickupDelay(text) {
+  if (/cannot wait|can['’]?t wait|no (?:delay|later pickup)|不能晚|不能再等/i.test(text)) return;
   if(/晚半小时(?:也没事|也行|可以)|(?:an?other |up to )?half an hour later is (?:fine|ok)|(?:can|could) wait (?:another )?half an hour/i.test(text))return 30;
   const m=text.match(/(?:可以|允许|接受|can|up to|allow)\s*(?:再(?:多)?等|晚|(?:wait (?:another |up to )?|later(?: by)?\s*))\s*(\d{1,3}|[一二两三四五六七八九十]{1,3}|[a-z]+(?:-[a-z]+)?)\s*(?:分钟|minutes?|mins?)/i)
-    ??text.match(/晚\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*分钟(?:取|拿)?(?:也行|也可以|也没事)/);
+    ??text.match(/晚\s*(\d{1,3}|[一二两三四五六七八九十]{1,3})\s*分钟(?:取|拿)?(?:也行|也可以|也没事)/)
+    ??text.match(/(?:\bup to\s+)?(\d{1,3})\s*(?:minutes?|mins?) later(?: is (?:fine|ok|okay))?\b/i);
   if(!m)return;
   const [first,unit]=m[1].toLowerCase().split('-'), i=durationWords.indexOf(first);
   const end=unit?durationWords.indexOf(unit):0;
@@ -162,6 +165,13 @@ function pickupTokens(text,prior) {
   });
 }
 
+export function normalizePickupClocks(text,prior) {
+  for (const t of pickupTokens(text,prior).reverse()) {
+    if (t.value && /点|上午|中午|下午|晚上|傍晚|凌晨/.test(t.label))
+      text=text.slice(0,t.index)+t.value+text.slice(t.index+t.label.length);
+  }
+  return text;
+}
 const isSnack=i=>/snacks?|sides?|小食|零食/i.test(i?.category??'');
 const enQty={one:1,two:2,three:3,four:4,five:5};
 function parseQtyWord(v) {
@@ -172,10 +182,20 @@ function parseQtyWord(v) {
   if (/^(?:\d{1,2}|[一二两三四五])$/.test(s)) return number(s);
   return NaN;
 }
+export function refusalPolicy(text) {
+  const lockBudget=/no (?:changes? to (?:my |the )?budget|budget (?:changes?|increases?))|(?:do not|don['’]?t) (?:change|raise|increase) (?:the |my )?budget|预算(?:不能改|不变|不能提高)|不(?:要|能)?(?:增加|提高|调整|改)预算/i.test(text);
+  const cap = /(?:at most|maximum budget is|预算上限|预算最多|预算不超过)\s*(?:rm\s*)?(\d+(?:\.\d{1,2})?)/i.exec(text);
+  const explicitCap = cap ? Math.round(Number(cap[1])*100) : null;
+  const replaceBudget=!lockBudget && /(?:change|set|raise|increase|update|lower) (?:my |the )?budget to|预算(?:改为|改到|调为|调整为|提高到)/i.test(text);
+  const sameStore=/(?:do not|don['’]?t) (?:switch|change) (?:the |my )?(?:merchants?|shops?|stores?)|same merchant only|不(?:要)?换商家/i.test(text);
+  const noDelay=/(?:can['’]?t|cannot|won['’]?t) wait (?:any )?(?:later|longer)|no (?:delay|later pickup)|do not delay|不能再等|不(?:能|要|接受)?延后/i.test(text);
+  return {lockBudget,replaceBudget,sameStore,noDelay,explicitCap};
+}
 export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReasons}={}) {
   text=String(text??'').normalize('NFKC');
-  if(/^\s*(?:what if\b|would\b|suppose\b|假如|假设|如果|要是)/i.test(text))return task;
+  if(/^\s*(?:what (?:would happen )?if\b|would\b|suppose\b|假如|假设|如果|要是)/i.test(text))return task;
   const before=snapshot(task), c=task.constraints;
+  const policy=refusalPolicy(text);
   const clarification={...before.clarifications};
   const splitRx=/[，,。;；]|\bbut\b|\bwith(?=\s+no\b)|但是|不过|但(?=不)/gi;
   const spans=[];
@@ -187,11 +207,11 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
   spans.push({text:text.slice(cursor),start:cursor,end:text.length});
   const parts=spans.map(s=>s.text);
   const clause=value=>parts.find(p=>p.toLowerCase().includes(String(value).toLowerCase()))??text;
-  const soft=t=>/最好|理想|尽量|偏好|倾向|prefer|ideally|around/i.test(t);
+  const soft=t=>/最好|理想|尽量|偏好|倾向|左右|大约|prefer|ideally|around/i.test(t);
   const hard=t=>/必须|一定|只能|不超过|最多|最晚|不得|以内|以下|\bmust\b|\bonly\b|at most|no later|maximum|\bunder\b|\bbelow\b|\bwithin\b/i.test(t);
   const timeHard=t=>/必须|一定|只能|固定|exact(?:ly)?|\bmust\b|\bonly\b/i.test(t);
   const explicit=t=>hard(t)||/改成|改为|改到|换成|收紧|设为|调整(?:为|到)|change\b.{0,45}\bto\b|set\b.{0,45}\bto\b|switch to|(?:my\s+)?budget\s+is\b/i.test(t);
-  const question=/\b(?:what|which|when|where|how|is there|are there|do you)\b.{0,180}[?？]\s*$/i.test(text)||/[吗么]\s*[?？]?\s*$/.test(text);
+  const question=/^\s*(?:what|which|when|where|how|is there|are there|do you)\b.{0,180}[?？]\s*$/i.test(text)||/[吗么]\s*[?？]?\s*$/.test(text);
   const tokens=pickupTokens(text,c.time?.value??c.deadline?.value??c.earliest?.value);
   const hasBoundKeyword=/最晚|截止|不接受晚于|不能晚于|不晚于|不迟于|no later than|deadline|最早|不早于|不能早于|no earlier than|earliest/i.test(text);
   const lookUpStores=state?modes.flatMap(m=>state.members?.[m]?.directories?.[m]??[]):[];
@@ -219,6 +239,7 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
   function set(key,value,level,extra={},permit=false) {
     if(!valid(key,value))return;
     const old=c[key];
+    if(key==='budget' && old && (old.locked || policy.lockBudget) && !policy.replaceBudget && policy.explicitCap!==value)return;
     if(old?.value===value && old.level==='hard' && level!=='hard')return;
     if(old?.level==='hard' && !permit && (old.value!==value||level!=='hard'))return;
     c[key]=entry(value,level,extra);
@@ -295,7 +316,7 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
           const hasAfterPrep=/\bafter\s+(?:around\s+)?$/i.test(beforeText)&&!isNotAfter;
           const hasTrailingBefore=/^\s*(?:以前|之前|前)/.test(afterText);
           const hasTrailingAfter=/^\s*(?:以后|之后)/.test(afterText);
-          const isDeadline=/最晚|截止|不接受晚于|不能晚于|不晚于|不迟于|no later than|deadline|\blatest\b/i.test(beforeText)
+          const isDeadline=/最晚|截止|不接受晚于|不能晚于|不晚于|不迟于|不能等到|不能超过|no later than|deadline|\blatest\b|(?:cannot|can['’]?t) wait (?:beyond|past)/i.test(beforeText)
             || isNotAfter
             || /\bby\s+(?:around\s+)?$/i.test(beforeText)
             || hasBeforePrep
@@ -349,7 +370,7 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
       if(c.earliest?.value&&c.deadline?.value&&(c.earliest.value>c.deadline.value||(c.earliest.value===c.deadline.value&&(c.earliest.exclusive||c.deadline.exclusive))))
         clarification.deadline='invalid_window';
     }
-    const delay=duration(text);
+    const delay=pickupDelay(text);
     if(delay) {
       if(!c.time?.value||c.time.source==='legacy')clarification.time='missing_anchor';
       else if(c.time.level==='hard')clarification.time='would_relax_pickup';
@@ -380,7 +401,10 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
     delete clarification.acceptAddons;
   }
   if(!question && allSnacks)reject('addon_category','snack');
-  if(!question && rejectStore)reject('cross_store');
+  if(!question && (rejectStore || policy.sameStore))reject('cross_store');
+  if(policy.lockBudget && c.budget)c.budget={...c.budget,level:'hard',locked:true};
+  if(policy.noDelay && c.time && (!c.deadline || c.deadline.value>c.time.value))
+    c.deadline=entry(c.time.value);
   if(!question && allowStore) {
     task.rejections=task.rejections.filter(r=>r.strategy!=='cross_store');
     if(c.merchant)c.merchant={...c.merchant,level:'soft',allowAny:true};
@@ -400,6 +424,7 @@ export function updateTask(task,text,changes={},state,{focusedAddon,sanitizeReas
       delete c[key];delete clarification[key];
     }
   if(/尽快成团|fastest|join quickly/i.test(text))task.ranking='fast';
+  if(/最早取餐|earliest pickup/i.test(text))task.ranking='earliest';
   if(/优先低价|cheapest|lowest price/i.test(text))task.ranking='price';
   if(/尽量不改|preserve|fewest changes/i.test(text))task.ranking='preserve';
   task.clarifications=clarification;

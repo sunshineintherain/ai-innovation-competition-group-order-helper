@@ -79,6 +79,7 @@ function requirementPills(r) {
   if (r.time) add('time', (levels.time === 'hard' ? t('Exactly ', '固定 ') : t('Ideal ', '理想 ')) + r.time);
   if (r.earliest) add('earliest', (r.exclusiveEarliest ? t('After ', '晚于 ') : t('From ', '最早 ')) + r.earliest);
   if (r.deadline) add('deadline', (r.exclusiveDeadline ? t('Before ', '早于 ') : t('By ', '最晚 ')) + r.deadline);
+  if (r.sugar === 'none') add('sugar', t('Sugar-free', '无糖'));
   if (r.acceptAddons === false) add('acceptAddons', t('No add-ons', '不加购'));
   if (r.noStoreChanges) add('noStoreChanges', t('No store changes', '不换店'));
   if (Array.isArray(r.rejections)) {
@@ -287,26 +288,69 @@ function previewColumn(heading, reqs, plan, conflicts, isAfter, feasible) {
 function previewCard(p) {
   if (!p) return '';
   const title = t('What-if comparison','假设试算对比');
+  const scenario = p.scenario?.kind;
+  const previewLabel = ({
+    partner_leaves:t('If the partner leaves','如果伙伴退出'),
+    earlier_pickup:t('Earlier pickup','提前取餐'),
+    no_addons:t('Without add-ons','不加购')
+  })[scenario];
   const diff = previewDiff(p);
   return `<section class="preview" aria-label="${title}">
     <div class="row"><h3>${title}</h3><span class="tag draft">${t('Preview only · No order placed','仅试算 · 未提交订单')}</span></div>
-    <p class="muted">${t('Original requirements and orders stay unchanged until you apply.','点击应用前，原要求与订单均不会改变。')}</p>
+    ${previewLabel ? '<h4>'+escape(previewLabel)+'</h4>' : ''}
+    <p class="muted">${scenario === 'partner_leaves' ? t('Read-only simulation. Your partner and order are unchanged.','仅供试算，伙伴和订单均未改变。') : t('Applying changes updates your requirements only. Orders stay unchanged.','应用只更新要求，不会改变订单。')}</p>
     ${diff.length ? `<p class="preview-delta"><b>${t('Changes','差异')}</b> · ${escape(diff.join(' · '))}</p>` : ''}
     <div class="preview-grid">
       ${previewColumn(t('Original','原方案'), p.originalRequirements ?? p.originalPrefs ?? view.prefs ?? view.requirements, p.before, null, false, p.feasibleBefore)}
       ${previewColumn(t('Preview','试算方案'), p.requirements ?? p.prefs, p.after, p.conflicts, true, p.feasibleAfter)}
     </div>
     <div class="actions">
-      ${button('apply_preview', t('Apply Changes','应用调整'), p.id ?? '', true)}
+      ${scenario === 'partner_leaves' ? '' : button('apply_preview', t('Apply Changes','应用调整'), p.id ?? '', true)}
       ${button('keep_original', t('Keep Original','保留原方案'), p.id ?? '', false)}
     </div></section>`;
+}
+
+// This reflects the last server result, never the presence of a configured provider.
+let offline = false;
+// The server stores structured summaries only. Retry needs the original wording in this tab.
+const retryText = new Map();
+function agentLabel() {
+  const {status, reason} = view?.agent ?? {};
+  if (status === 'ready') return t('Live AI Agent · Last request', '实时 AI 助手 · 上轮已调用模型');
+  if (status === 'fallback') {
+    const why = ({
+      timeout:t('Model timed out','模型响应超时'),
+      limit:t('Usage limit reached','已达到用量上限'),
+      unavailable:t('Temporarily unavailable','模型暂不可用')
+    })[reason] ?? t('Model unavailable','模型不可用');
+    return why + ' · ' + t('Using offline fallback', '已切换到离线解析');
+  }
+  if (status === 'offline') return t('Offline mode · Rule-based parser', '离线模式 · 规则解析');
+  return t('Guest demo · No AI request yet', '访客演示 · 尚未请求模型');
+}
+
+function impactSummary(impact) {
+  if (!impact) return '';
+  const cost = value => Number.isSafeInteger(value) ? money(value) : t('Unavailable','暂不可比');
+  const entries = [
+    [t('Your solo cost','你的单买金额'), cost(impact.soloPay)],
+    [t('Your share','你的应付'), cost(impact.pay)],
+    [t('Your savings','你的节省'), cost(impact.saving) + (Number.isFinite(impact.savingsPercent) ? ' (' + impact.savingsPercent.toFixed(2) + '%)' : '')],
+    [t('Group cost','全团合计'), cost(impact.groupPay)],
+    [t('Group savings','全团节省'), cost(impact.groupSavings)],
+    [t('Shared delivery fee','全团配送费'), cost(impact.fee)],
+    [t('Group discounts','全团优惠'), cost(impact.discount)],
+    [t('Participants','参与人数'), impact.participants],
+  ];
+  return '<dl class="decision-metrics">' + entries.map(([label,value]) =>
+    '<div><dt>' + escape(label) + '</dt><dd>' + escape(value) + '</dd></div>').join('') + '</dl>';
 }
 
 function renderExecution(exec, isBusy) {
   if (isBusy) {
     return `<section class="execution pending" role="status" aria-live="polite">
       <span class="exec-dot" aria-hidden="true"></span>
-      <span>${escape(t('Running local rule parser & pricing engine…', '正在运行本地规则解析与真实计价引擎…'))}</span>
+      <span>${escape(t('Processing…', '正在处理…'))}</span>
     </section>`;
   }
   const events = exec?.events;
@@ -344,7 +388,7 @@ function renderExecution(exec, isBusy) {
   };
   return `<section class="execution" role="status" aria-live="polite">
     <div class="exec-head">
-      <span class="exec-mode">${escape(t('Rule-based parser + pricing engine', '规则解析 + 真实计价引擎'))}</span>
+      <span class="exec-mode">${escape(t('Agent activity · Verified pricing engine', '助手动态 · 实际计价引擎'))}</span>
     </div>
     <ul class="exec-list">${rows.map(ev => {
       const factsText = formatFacts(ev.stage, ev.facts);
@@ -375,6 +419,7 @@ function renderRankingBar(quotes, comparison, reqs) {
   const options = [
     {id: 'preserve', label: t('Best Match', '最佳匹配')},
     {id: 'price', label: t('Lowest Price', '最低价格')},
+    {id: 'earliest', label: t('Earliest Pickup', '最早取餐')},
     {id: 'fast', label: t('Fastest Match', '最快成团')}
   ];
   return `<div class="ranking-wrap">
@@ -439,7 +484,7 @@ function quote(q, idx) {
     : '—';
   const statusText = (d.requiresApproval || d.matchingStatus === 'needs_approval')
     ? t('Needs approval', '需要批准调整')
-    : (join ? t('Joinable now', '已有可加入拼单') : t('Waiting for partner', '等待伙伴加入'));
+    : (join ? t('Available to join · Host approval required', '可申请加入 · 需发起人确认') : t('Waiting for partner', '等待伙伴加入'));
   const preserved = Array.isArray(d.requirementsPreserved) ? d.requirementsPreserved : [];
   const changes = Array.isArray(d.changesRequired) ? d.changesRequired : [];
   const reqMerchant = view?.requirements?.merchant;
@@ -462,7 +507,7 @@ function quote(q, idx) {
     <dl class="decision-metrics">
       <div><dt>${escape(t('Solo price', '原价'))}</dt><dd>${escape(soloText)}</dd></div>
       <div><dt>${escape(t('Group price', '拼单价'))}</dt><dd><strong>${escape(groupText)}</strong></dd></div>
-      <div><dt>${escape(t('Actual savings', '实际节省'))}</dt><dd class="${sav > 0 ? 'metric-save' : ''}">${escape(savText)}</dd></div>
+      <div><dt>${escape(t('Quoted savings', '报价节省'))}</dt><dd class="${sav > 0 ? 'metric-save' : ''}">${escape(savText)}</dd></div>
       <div><dt>${escape(t('Extra wait', '额外等待'))}</dt><dd>${escape(waitText)}</dd></div>
       <div class="metric-wide"><dt>${escape(t('Match status', '匹配状态'))}</dt><dd>${escape(statusText)}</dd></div>
     </dl>
@@ -473,7 +518,7 @@ function quote(q, idx) {
     </div>
     ${q.underMinimum && q.minimum != null ? `<p class="muted">${escape(t('Group minimum', '团购起送金额'))} · ${money(q.minimum)}</p>` : ''}
     <div class="quote-action">
-      ${button(join ? 'join' : 'start', join ? t('Join group','加入拼单') : t('Start group','发起拼单'), q.ref, isRec, isRec ? '' : 'alt-cta')}
+      ${button(join ? 'join' : 'start', join ? t('Request to join','申请加入') : t('Start group','发起拼单'), q.ref, isRec, isRec ? '' : 'alt-cta')}
     </div>
   </article>`;
 }
@@ -515,6 +560,7 @@ function order(o) {
   return `<article class="card"><div class="row"><span class="tag">${escape(labels[o.status])}</span>
     <strong>${o.pay == null ? '' : money(o.pay)}</strong></div>${summary(o)}
     <p class="muted">${escape(o.point)}${o.partner ? ' · ' + escape(o.partner) : ''}</p>
+    ${o.status === 'complete' ? impactSummary(o.impact) + '<small>' + t('Simulated contact only. Switch students to see each side.', '仅模拟联系，可切换学生查看各自视角。') + '</small>' : ''}
     ${o.status === 'pending' && o.partner ? `<p>${t('Switch to','切换到')} ${escape(o.partner)} ${t('to confirm the group.','确认拼单。')}</p>` : ''}
     <div class="actions">${o.status === 'confirm' ? button('confirm',t('Confirm group','确认成单'),'',true) : ''}
     ${o.status !== 'complete' ? button('cancel',t('Cancel request','撤回请求')) : ''}</div></article>`;
@@ -839,8 +885,8 @@ function render() {
   const suggestion = peers[0] ? query(peers[0]) : query({product:shops[0].items[0].name,store:shops[0].name,time:shops[0].pickupSlots?.[0] ?? ''});
   const quotesClass = quotes.length >= 3 ? 'quotes has-two-alts' : 'quotes';
   workspace.innerHTML = `<div class="intro"><div><h1>${t('Campus group orders','校园拼单')}</h1>
-    <p class="capability-note">${escape(t('Guest demo · Rule-based parser + real pricing engine (no cloud LLM)','访客演示 · 本地规则解析 + 真实计价引擎（未调用云端大模型）'))}</p>
-    <p>${t('Synthetic data · No real purchases or payments','合成数据 · 不会产生真实购买或付款')}</p></div>
+    <p id="agent-status" class="capability-note" role="status" data-status="${escape(view.agent?.status ?? 'idle')}">${escape(agentLabel())}</p>
+    <p>${t('This demonstration uses synthetic data. No real purchases, payments or external messages are made.','本演示仅使用合成数据。不会产生真实购买、付款或外部消息。')}</p></div>
     <span class="tag">${t('Scenario','场景')} ${Number(scenario)+1} · XMUM 2026</span></div>
     <div class="controls"><label class="student">${t('Switch Student','切换学生')}
     <select id="student">${students.map(s=>`<option value="${escape(s.id)}" ${s.id===student?'selected':''}>${escape(s.name)}</option>`).join('')}</select></label>
@@ -854,6 +900,10 @@ function render() {
       if (h.role === 'change') return `<div class="message change"><b>${escape(t('Plan update','方案更新'))}</b>${escape(h.text)}</div>`;
       return `<div class="message ${h.role==='user'?'user':''}"><b>${h.role==='user'?escape(name):t('Assistant','助手')}</b>${escape(h.text)}</div>`;
     }).join('')}</div>
+    <div class="agent-settings">
+      <label class="req-check"><input type="checkbox" id="offline-mode" ${offline?'checked':''}> ${t('Use offline rules for the next requests', '后续请求使用离线规则')}</label>
+      ${view.agent?.status==='fallback' && retryText.has(student) ? '<p>' + escape(agentLabel()) + '</p>' + button('retry-ai',t('Retry with AI','重试 AI')) : ''}
+    </div>
     <div id="execution-slot">${renderExecution(view.execution, busy)}</div>
     ${requirementsSection(view.requirements, shops)}
     ${previewCard(view.preview)}
@@ -862,7 +912,7 @@ function render() {
     <div class="${quotesClass}">${view.preview ? '' : quotes.map((q, idx) => quote(q, idx)).join('')}</div>
     ${renderProposal(view.comparison?.proposal)}
     <form class="composer"><input name="message" autocomplete="off" maxlength="240" required aria-label="${t('Message','消息')}" placeholder="${escape(suggestion)}"><button class="primary">${t('Send','发送')}</button></form>
-    <small>${t('You can change just the budget or pickup time. Keep personal details private.','可以只修改预算或取餐时间。请勿提供个人信息。')}</small></section>
+    <small>${t('Use fictional details only. Online requests go to the AI provider. All times are MYT.', '只输入虚构信息。在线请求会发送至模型服务商。时间均为马来西亚时间。')}</small></section>
     <aside><section class="panel"><h2>${t('My orders','我的请求')}</h2>
     ${orders.map(order).join('') || `<p class="muted">${t('No orders yet.','暂无订单。')}</p>`}</section>
     <section class="panel"><h2>${t('Open groups','等待拼单')}</h2>
@@ -921,7 +971,7 @@ function renderRecoveryWorkspace() {
     <div class="actions">${button('retry',t('Retry','重试'),'',true)}${homeLink}</div></section>`;
 }
 
-async function fetchWithTimeout(url, options, timeoutMs = 15000) {
+async function fetchWithTimeout(url, options, timeoutMs = 20000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -931,7 +981,7 @@ async function fetchWithTimeout(url, options, timeoutMs = 15000) {
   }
 }
 
-async function request(action, {reusePending = false, closeReqEditorOnSuccess = false} = {}) {
+async function request(action, {closeReqEditorOnSuccess = false} = {}) {
   if (busy) return;
   if (action && sessionExpired && action.op === 'reset') {
     action = undefined;
@@ -939,15 +989,21 @@ async function request(action, {reusePending = false, closeReqEditorOnSuccess = 
   busy = true;
   lastError = null;
   renderNotice();
-  if (view) setBusyExecution(true);
+  if (view) {
+    setBusyExecution(true);
+    const status = workspace.querySelector('#agent-status');
+    status.dataset.status = 'processing';
+    status.textContent = t('Processing…','正在处理…');
+  }
   workspace.inert = true;
   workspace.setAttribute('aria-busy', 'true');
   language.disabled = true;
   const draft = workspace.querySelector('.composer input[name="message"]')?.value ?? '';
   let payload = null;
   if (action) {
+    if (action.op === 'chat' && offline && !action.retry) action = {...action,offline:true};
     const signature = JSON.stringify(action);
-    if (!reusePending || !pendingAction || pendingAction.signature !== signature) {
+    if (!pendingAction || pendingAction.signature !== signature) {
       pendingAction = {signature, action, requestId: crypto.randomUUID()};
     }
     payload = {...pendingAction.action, requestId: pendingAction.requestId, lang, expectedStudent: view?.student};
@@ -989,7 +1045,10 @@ async function request(action, {reusePending = false, closeReqEditorOnSuccess = 
       const fallback = status >= 500
         ? t('Demo service is temporarily unavailable. Wait a moment and select Retry.','演示服务暂时不可用，请稍后重试。')
         : t('Please refresh and try again.','请刷新重试。');
-      throw Object.assign(new Error(data?.error || fallback), {status, code});
+      const detail = code === 'privacy'
+        ? t('Remove personal information and try again. Use fictional details only.', '请删除个人信息并重试，仅使用虚构信息。')
+        : data?.error || fallback;
+      throw Object.assign(new Error(detail), {status, code});
     }
     pendingAction = null;
     sessionExpired = false;
@@ -999,6 +1058,15 @@ async function request(action, {reusePending = false, closeReqEditorOnSuccess = 
     if (['reset', 'scenario'].includes(action?.op) || (action?.op === 'scenario-event' && action?.type === 'reset-scenario')) {
       scValues = {};
     }
+    if (action?.op === 'chat') {
+      try {
+        if (data.agent?.status === 'ready' && data.agent.calls > 0)
+          sessionStorage.setItem('competition.lastLive', String(Date.now()));
+        else sessionStorage.removeItem('competition.lastLive');
+      } catch {}
+      if (data.agent?.status === 'fallback') retryText.set(data.student, action.text);
+      else retryText.delete(data.student);
+    } else if (action?.op !== 'switch') retryText.clear();
     view = data;
     busy = false;
     render();
@@ -1009,6 +1077,7 @@ async function request(action, {reusePending = false, closeReqEditorOnSuccess = 
     if (['join','start','confirm','cancel'].includes(action?.op))
       workspace.querySelector('aside')?.scrollIntoView({block:'nearest'});
   } catch (error) {
+    if (action?.op === 'chat') try { sessionStorage.removeItem('competition.lastLive'); } catch {}
     lastError = {
       status: Number.isInteger(error?.status) ? error.status : 0,
       code: error?.code ?? '',
@@ -1019,7 +1088,12 @@ async function request(action, {reusePending = false, closeReqEditorOnSuccess = 
     if (!view) renderRecoveryWorkspace();
   } finally {
     busy = false;
-    if (view) setBusyExecution(false);
+    if (view) {
+      setBusyExecution(false);
+      const status = workspace.querySelector('#agent-status');
+      status.dataset.status = lastError ? 'unavailable' : view.agent?.status ?? 'idle';
+      status.textContent = lastError ? t('Request failed · Check the notice','请求失败，请查看提示') : agentLabel();
+    }
     workspace.inert = false;
     workspace.removeAttribute('aria-busy');
     language.disabled = false;
@@ -1134,7 +1208,7 @@ notice.onclick = e => {
     return request();
   }
   if (op === 'refresh' || op === 'retry') return request();
-  if (op === 'retry-action' && pendingAction) return request(pendingAction.action, {reusePending: true});
+  if (op === 'retry-action' && pendingAction) return request(pendingAction.action);
   request();
 };
 
@@ -1162,6 +1236,7 @@ workspace.oninput = e => {
 };
 
 workspace.onchange = e => {
+  if (e.target.id === 'offline-mode') { offline = e.target.checked; return; }
   if (e.target.id === 'student') {
     const student = e.target.value;
     e.target.value = view.student;
@@ -1257,6 +1332,10 @@ workspace.onclick = e => {
   if (!trigger) return;
   const {op, value, field, rejectionId} = trigger.dataset;
   if (op === 'retry') return request();
+  if (op === 'retry-ai') {
+    const previous = retryText.get(view.student);
+    if (previous) return request({op:'chat', text:previous, retry:true});
+  }
   if (op === 'focus-composer') {
     const input = workspace.querySelector('.composer input[name="message"]');
     if (input) input.focus();

@@ -38,11 +38,11 @@ function database(db, maxSpaces = DEFAULT_MAX_SPACES){
 }
 
 // Invoke before the existing application's authentication middleware.
-export async function competitionRoute(request,env){
+export async function competitionRoute(request,env,agent={}){
   const url=new URL(request.url);
   if(url.pathname==='/api/competition'){
     const maxSpaces=parseMaxSpaces(env?.COMPETITION_MAX_SPACES);
-    return competitionAPI(request,database(env.DB,maxSpaces),{maxSpaces});
+    return competitionAPI(request,database(env.DB,maxSpaces),{maxSpaces,...agent});
   }
   if(['/competition','/demo','/admin-demo'].includes(url.pathname)){
     url.pathname=url.pathname==='/admin-demo'?'/index.html':'/competition.html';

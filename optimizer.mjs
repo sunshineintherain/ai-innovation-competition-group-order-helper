@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {deliveryClassOf, isDorm} from './public/order-checkout.mjs';
+import {catalogEnglish} from './public/catalog-language.mjs';
 import {availableMerchants} from './board.mjs';
 import {evaluate, hasStock, inspect, quoteOptions} from './engine.mjs';
 
@@ -63,11 +64,11 @@ export function normalizeAddons(shop, rawAddons, baseItemId = null, baseQty = 0)
     if (typeof raw.item === 'string' && raw.item.trim()) {
       const key = raw.item.trim();
       found = shop.items.find(i => i.id === key) ??
-        shop.items.find(i => i.name.toLowerCase() === key.toLowerCase());
+        shop.items.find(i => i.name.toLowerCase() === key.toLowerCase() || catalogEnglish(i.name).toLowerCase() === key.toLowerCase());
     } else if (typeof raw.product === 'string' && raw.product.trim()) {
       const key = raw.product.trim().toLowerCase();
       found = shop.items.find(i => i.id.toLowerCase() === key) ??
-        shop.items.find(i => i.name.toLowerCase() === key) ??
+        shop.items.find(i => i.name.toLowerCase() === key || catalogEnglish(i.name).toLowerCase() === key) ??
         shop.items.find(i => i.name.toLowerCase().includes(key) || key.includes(i.name.toLowerCase()));
     }
     if (!found) continue;
@@ -110,9 +111,10 @@ export function itemFits(item, prefs = {}) {
     item.id.toLowerCase() === product ||
     item.name.toLowerCase().includes(product) ||
     item.category?.toLowerCase() === product ||
-    product.includes(item.name.toLowerCase());
+    product.includes(item.name.toLowerCase()) ||
+    (/[a-z]/.test(product) && catalogEnglish(item.name).toLowerCase().includes(product));
   return matchesProduct &&
-    (prefs.sugar !== 'none' || /无糖|零糖|sugar.?free/i.test(item.name)) &&
+    (prefs.sugar !== 'none' || /无糖|零糖|sugar.?free/i.test(item.name) || item.category === 'Sugar-free drinks') &&
     (prefs.sugar !== 'less' || /少糖|半糖|微糖|less sugar/i.test(item.name)) &&
     (item.stock ?? Infinity) >= (prefs.quantity ?? 1);
 }
@@ -123,7 +125,8 @@ export function merchantMatches(shop, merchantQuery) {
   if (!q) return true;
   return shop.id.toLowerCase() === q ||
     shop.name.toLowerCase().includes(q) ||
-    q.includes(shop.name.toLowerCase());
+    q.includes(shop.name.toLowerCase()) ||
+    catalogEnglish(shop.name).toLowerCase() === q;
 }
 
 export function makeOrder(user, prefs = {}, shop, item, time, board, explicitAddons) {
@@ -194,13 +197,13 @@ export function makeOption(mode, shop, item, order, peer, group, meta = {}) {
       : null;
 
   const optKind = meta.optKind !== undefined ? meta.optKind : (group ? 'direct_join' : null);
-  const optBadge = meta.optBadge !== undefined ? meta.optBadge : (group ? '直接成团' : null);
+  const optBadge = meta.optBadge !== undefined ? meta.optBadge : (group ? '申请加入' : null);
 
   const addonText = addons.length
     ? '（含加购 ' + addons.map(a => a.name + (a.qty > 1 ? '×' + a.qty : '')).join('、') + '）'
     : '';
   const reason = meta.reason ?? (group
-    ? `已有同学在等${addonText}，加入后两人成团，按当前方案分摊`
+    ? `已有同学在等${addonText}，申请加入后须发起人批准，当前为预计分摊`
     : underMinimum
       ? `本店满 ${rm(minimum)} 起送，发起后需伙伴一起凑够起送金额`
       : appliedOffer
@@ -397,7 +400,7 @@ export function listOptions(state, user, prefs = {}, {joinOnly = false, limit = 
             const option = makeOption(mode, shop, item, order, peer, group, {
               now: board.now,
               optKind: rightTime ? (order.addons?.length ? 'addon_unlock' : 'direct_join') : 'cross_time',
-              optBadge: rightTime ? (order.addons?.length ? '凑单划算' : '直接成团') : '跨时段立省',
+              optBadge: rightTime ? (order.addons?.length ? '凑单划算' : '申请加入') : '跨时段立省',
             });
             if (option) (rightTime ? matches : differentTime).push(option);
           }
@@ -437,7 +440,7 @@ function addonBadgeForPublish(shop, order, now) {
 
 function classifyProductMatch(sourceItem, queryProduct, candidateItem, prefs = {}) {
   if ((candidateItem.stock ?? Infinity) < (prefs.quantity ?? 1)) return null;
-  if (prefs.sugar === 'none' && !/无糖|零糖|sugar.?free/i.test(candidateItem.name)) return null;
+  if (prefs.sugar === 'none' && !itemFits(candidateItem, {sugar:'none'})) return null;
   if (prefs.sugar === 'less' && !/少糖|半糖|微糖|less sugar/i.test(candidateItem.name)) return null;
 
   const candName = candidateItem.name.trim().toLowerCase();
@@ -542,7 +545,7 @@ export function findCrossTimeOptions(state, user, prefs = {}, {known = {}, baseO
               now: board.now,
               optKind: 'cross_time',
               optBadge: '跨时段立省',
-              reason: `取货时间微调至 ${slot}（${shiftLabel}），可直接与在等同学 2 人成团`,
+              reason: `取货时间微调至 ${slot}（${shiftLabel}），可申请加入，需发起人批准`,
             });
             if (!option) continue;
             known[option.ref] = option;
@@ -686,15 +689,15 @@ export function findCrossStoreOptions(state, user, prefs = {}, {known = {}, base
               now: board.now,
               optKind: 'cross_store',
               optBadge: '跨店成团',
-              reason: `换到${shop.name}与在等同学直接 2 人成团，预计实付 ${rm(group.rows.find(r => r.id === order.id).pay)}`,
+              reason: `换到${shop.name}可申请加入，需发起人批准，预计实付 ${rm(group.rows.find(r => r.id === order.id).pay)}`,
             });
             if (!option) continue;
             known[option.ref] = option;
             const compared = originalShop
               ? (originalUnderMin
-                  ? `${originalShop.name}单点未达 ${rm(originalShop.minimumSubtotal)} 起送门槛；换到${shop.name}可直接 2 人成团，实付 ${rm(option.pay)}`
-                  : `相比${originalShop.name}预计花费 ${rm(baseline)}，换到${shop.name}直接成团立省 ${rm(savedSen)}`)
-              : `${shop.name}已有同学在等，加入即可成团，实付 ${rm(option.pay)}`;
+                  ? `${originalShop.name}单点未达 ${rm(originalShop.minimumSubtotal)} 起送门槛；换到${shop.name}可申请加入，获批后预计实付 ${rm(option.pay)}`
+                  : `相比${originalShop.name}预计花费 ${rm(baseline)}，换到${shop.name}获批后预计节省 ${rm(savedSen)}`)
+              : `${shop.name}已有同学在等，可申请加入，获批后预计实付 ${rm(option.pay)}`;
 
             candidates.push({
               _instant: 1,
@@ -811,7 +814,7 @@ function buildAddonSummary({addonDesc, addonMenuSum, unlockedBenefit, payBeforeS
     return `加购 ${addonDesc}（菜单价 ${rm(addonMenuSum)}）触发「${unlockedBenefit}」，实付仍为 ${rm(payAfterSen)}，相当于 0 元白拿加购！`;
   }
   if (unlocksImmediateGroup) {
-    return `加购 ${addonDesc}（${rm(addonMenuSum)}）补齐差额解锁「${unlockedBenefit}」，可直接与在等同学 2 人成团，预计实付 ${rm(payAfterSen)}。`;
+    return `加购 ${addonDesc}（${rm(addonMenuSum)}）补齐差额解锁「${unlockedBenefit}」，可申请加入，需发起人批准，预计实付 ${rm(payAfterSen)}。`;
   }
   return `加购 ${addonDesc}（原价 ${rm(addonMenuSum)}）解锁「${unlockedBenefit}」，实付 ${rm(payAfterSen)}（仅多花 ${rm(netExtraCost)} 即可拿下 ${rm(addonMenuSum)} 小食，比单买省 ${rm(Math.max(0, netSavingVsSeparate))}）。`;
 }
@@ -921,7 +924,7 @@ export function findAddonOptimizations(state, user, prefs = {}, {known = {}, bas
           const shortfallBeforeSen = unlockedMin ? beforePairPricing.minimumShortfall : beforePairPricing.shortfall;
           const unlockedBenefit = unlockedOffer && afterGroup.offerIds?.length
             ? afterGroup.offer
-            : `满 ${rm(shop.minimumSubtotal ?? 0)} 起送成团`;
+            : `满 ${rm(shop.minimumSubtotal ?? 0)} 达到起送门槛`;
           const optBadge = netExtraCost <= 0 ? '加购倒省' : '凑单划算';
           const addonDesc = extraReadable.map(a => a.name + (a.qty > 1 ? ` × ${a.qty}` : '')).join(' + ');
           const summary = buildAddonSummary({

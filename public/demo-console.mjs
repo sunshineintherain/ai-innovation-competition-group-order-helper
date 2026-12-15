@@ -30,6 +30,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
   const values = {};
   const errors = {};
 
+  const english = document.documentElement.lang === 'en';
   const root = document.createElement('section');
   root.className = 'demo-console';
   root.setAttribute('aria-label', '演示场景控制台');
@@ -87,7 +88,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
   function opHtml(op) {
     const error = errors[op.type] ?? '';
     return `<section class="demo-op" data-op="${esc(op.type)}">
-      <h4><span>${esc(op.label)}</span><small>${esc(op.labelEn)}</small></h4>
+      <h4><span>${esc(english ? op.labelEn : op.label)}</span></h4>
       <div class="demo-op-fields">${fieldHtml(op)}</div>
       <p class="demo-op-error" role="alert"${error ? '' : ' hidden'}>${esc(error)}</p>
       <button type="button" class="btn small solid" data-fire="${esc(op.type)}">触发 / Fire</button>
@@ -110,7 +111,7 @@ export async function mountDemoConsole(container, {api, esc, rm, onChanged, sess
     const space = currentSpace();
     const spaces = state?.spaces ?? [];
     root.innerHTML = `<details class="demo-console-panel"${panelOpen ? ' open' : ''}>
-      <summary><span class="demo-console-title">演示场景控制台</span><small>Scenario Controls</small></summary>
+      <summary><span class="demo-console-title">${english ? 'Scenario Controls' : '演示场景控制台'}</span></summary>
       <div class="demo-console-body">
         <p class="demo-console-error" role="alert" data-console-error${globalError ? '' : ' hidden'}>${esc(globalError)}</p>
         <div class="demo-space">

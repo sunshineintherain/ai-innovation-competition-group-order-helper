@@ -25,6 +25,13 @@ const OPT_LABELS = {
 };
 
 export function mountAdmin(main, {api, esc, notify, busy, button, option, board, admin, isCurrent}) {
+  const english = document.documentElement.lang === 'en';
+  const samples = english ? [
+    {label:'Ask for missing details',text:'How can I share a milk tea order?'},
+    {label:'Other times and stores',text:'One Classic Milk Tea from Evening Tea at 18:00.'},
+    {label:'Add-on discount',text:'What is the best deal on Ginger Chicken Rice at Fern Table at 12:30?'},
+    {label:'Consent check',text:'That sounds good, but let me check with my roommate first.'}
+  ] : CHAT_SAMPLES;
   let state = admin;
   main.innerHTML = `<div class="page-head"><h1>管理后台</h1><a class="btn small" href="/admin-demo#catalog">管理和生成演示商家</a></div><div class="admin-grid">
   <section class="panel"><h2>模型接口</h2><p class="statusline" id="active-model"></p>
@@ -64,7 +71,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
     <form id="chat-trial-form" class="subform stack">
       <h3>对话 Agent 沙盒试跑</h3>
       <div class="sample-chips" aria-label="快捷试跑消息预设">
-        ${CHAT_SAMPLES.map(s => `<button type="button" class="btn small sample-chip" data-chat-sample="${esc(s.text)}">${esc(s.label)}</button>`).join('')}
+        ${samples.map(s => `<button type="button" class="btn small sample-chip" data-chat-sample="${esc(s.text)}">${esc(s.label)}</button>`).join('')}
       </div>
       <label>模拟用户消息<textarea name="text" rows="2" required maxlength="250" placeholder="输入一句模拟同学的提问或拼单意图…"></textarea></label>
       <small>沙盒试跑使用当前草稿提示词实时运行工具链与钩子，绝不写入真实拼单数据。</small>
@@ -194,7 +201,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
           break;
         case 'delete':
           if (state.activeId === p.id) return notify('请先切换至其他接口，或选择“切换至离线解析”，再删除当前接口。', true);
-          if (!confirm('永久删除接口“' + p.name + '”及其密钥？')) return;
+          if (!confirm(english ? 'Permanently delete this provider and its key?' : '永久删除接口“' + p.name + '”及其密钥？')) return;
           await mutate({type: 'provider-delete', id: p.id});
           if (editId === p.id) editProvider(null);
           break;
@@ -259,7 +266,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
   });
 
   find('[data-do=chat-defaults]').onclick = e => busy(e.target, async () => {
-    if (!confirm('恢复为内置默认对话提示词草稿？已发布版本会保留。')) return;
+    if (!confirm(english ? 'Restore the built-in draft and keep published versions?' : '恢复为内置默认对话提示词草稿？已发布版本会保留。')) return;
     await mutate({type: 'chat-prompt-load-default'});
     if (isCurrent()) {
       loadChatDraft();
@@ -269,7 +276,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
 
   find('#chat-history').onclick = e => {
     const trigger = e.target.closest('[data-chat-version]');
-    if (!trigger || !confirm('回退当前生效的对话 Agent 提示词版本？')) return;
+    if (!trigger || !confirm(english ? 'Restore this published version?' : '回退当前生效的对话 Agent 提示词版本？')) return;
     busy(trigger, async () => {
       await mutate({type: 'chat-prompt-rollback', id: trigger.dataset.chatVersion});
       if (isCurrent()) {
@@ -421,7 +428,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
 
   find('[data-do=add-example]').onclick = () => addExample();
   find('[data-do=defaults]').onclick = e => busy(e.target, async () => {
-    if (!confirm('用内置新版替换当前草稿？已发布版本会保留。')) return;
+    if (!confirm(english ? 'Restore the built-in draft and keep published versions?' : '用内置新版替换当前草稿？已发布版本会保留。')) return;
     await mutate({type: 'prompt-load-default'});
     if (isCurrent()) {
       loadDraft();
@@ -464,7 +471,7 @@ export function mountAdmin(main, {api, esc, notify, busy, button, option, board,
 
   find('#history').onclick = e => {
     const trigger = e.target.closest('[data-version]');
-    if (!trigger || !confirm('回退当前发布的提示词版本？')) return;
+    if (!trigger || !confirm(english ? 'Restore this published version?' : '回退当前发布的提示词版本？')) return;
     busy(trigger, async () => {
       await mutate({type: 'prompt-rollback', id: trigger.dataset.version});
       loadDraft();

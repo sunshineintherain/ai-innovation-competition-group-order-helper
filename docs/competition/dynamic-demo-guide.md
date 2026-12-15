@@ -1,6 +1,6 @@
 # Dynamic Scenario Simulation & Autonomous Re-planning — 3-minute judge demo
 
-> English operating script for the Campus Group Order Assistant competition demo.
+> This guide covers the separate administrator simulation. Use the [guest script](LIVE_DEMO_SCRIPT.md) for judging.
 > Everything on screen is produced by the real business engine: the agent never
 > invents a price, and it never writes an order without the user's confirmation.
 

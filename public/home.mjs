@@ -9,6 +9,16 @@ import {intakeMultiOrder} from './multi-intake.mjs';
 
 installHomeLanguage();
 
+// A recently verified model turn in the same tab is the only positive signal.
+function demoLink() {
+  let live = false;
+  try {
+    const age = Date.now() - Number(sessionStorage.getItem('competition.lastLive'));
+    live = age >= 0 && age < 300000;
+  } catch {}
+  return '<a href="/competition">' + (live ? 'Try Live AI Demo' : 'Try Live Demo') + '</a>';
+}
+
 const main = document.querySelector('#main');
 const nav = document.querySelector('#nav');
 const account = document.querySelector('#account');
@@ -92,7 +102,7 @@ async function busy(trigger, task) {
   finally { if (trigger) trigger.disabled = false; }
 }
 function header() {
-  nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a><a href="/competition">Try Live Demo</a>
+  nav.innerHTML = user ? `<a href="#" ${route==='assistant'?'aria-current="page"':''}>AI 拼单助手</a>${demoLink()}
     <a href="#multi-orders" ${route==='multi'?'aria-current="page"':''}>多人拼单</a>
     <a href="#orders" ${route==='board'?'aria-current="page"':''}>我的请求</a>
     <a href="#profile" ${route==='profile'?'aria-current="page"':''}>${user.whatsappBound?'个人资料':'补填 WhatsApp'}</a>` +
@@ -116,7 +126,7 @@ function authView(register=false) {
   route = 'auth'; header();
   main.innerHTML = `<div class="auth-layout"><section class="auth-hero"><h1>校园拼单</h1>
     <p>告诉助手你想拼什么、预算和取货时间，也可以从菜单选商品。</p>
-    <div class="competition-links"><a href="/competition">Try Live Demo</a>
+    <div class="competition-links">${demoLink()}
       <a href="#auth" data-auth="login">Sign In</a>
       <a href="#auth" data-auth="register">Create Account</a></div>
     <small>Competition Demo · No registration needed</small></section>
@@ -147,6 +157,7 @@ function whatsappField() {
   return '<label>WhatsApp 号码<input name="whatsapp" type="tel" autocomplete="tel" placeholder="+60 12 345 6789" required maxlength="32"></label><small>请填写含国家或地区区号的号码。拼单成功后，号码只向该笔拼单的其他成员显示。</small>';
 }
 function profileView() {
+  const generation = boardGeneration;
   main.innerHTML=`<div class="auth-layout"><section class="auth-hero"><h1>个人资料</h1>
     <p>拼单成功后，你可以在订单详情查看其他成员的 WhatsApp。</p></section>
     <section class="panel"><h2>WhatsApp 联系方式</h2>${user.whatsappBound ? '<p>已绑定 WhatsApp。</p><a href="#orders">查看我的请求</a>' :
@@ -156,7 +167,14 @@ function profileView() {
   form.onsubmit = event => {
     event.preventDefault();
     busy(event.submitter,async()=>{
-      user=(await api('whatsapp',Object.fromEntries(new FormData(event.target)))).user;
+      const result = await api('whatsapp',Object.fromEntries(new FormData(event.target)));
+      if (!user) return;
+      user = result.user;
+      // Binding can finish after someone has navigated away. Keep the newer route.
+      if (generation !== boardGeneration || location.hash !== '#profile') {
+        header();
+        return;
+      }
       history.replaceState(null,'',location.pathname);
       await openRoute();
     });
@@ -432,8 +450,8 @@ function renderOrders(){
     ${r.dorm ? `<p class="meta">宿舍楼：${esc(r.dorm)}</p>` : r.handoff ? `<p class="meta">我的交接偏好：${esc(r.handoff)}</p>` : ''}
     ${belowMinimum && !group?`<p class="meta">单点商品小计 ${rm(ownSubtotal)}，低于 ${rm(shop.minimumSubtotal)} 起送门槛。可等待合单。</p>`:''}
     ${terms.length?`<p class="meta">${esc(terms.join(' · '))}</p>`:''}
-    ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc(waitingReasons.get(board.waiting[r.id])||board.waiting[r.id])}</p>`}
-    <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a><a href="/competition">Try Live Demo</a>':button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
+    ${group?proposal(group,r):`<p class="question"><b>等待匹配</b><br>${esc((document.documentElement.lang==='en' ? null : waitingReasons.get(board.waiting[r.id]))||board.waiting[r.id])}</p>`}
+    <div class="button-row">${assistant?'<a class="btn small" href="#">打开 AI 拼单助手</a>'+demoLink():button('编辑请求','edit')+(group?.status==='complete'&&group.assistant?'':button('撤回请求','withdraw'))}</div></article>`;
   }).join('')||'<p class="muted">还没有发布请求。发布后可在这里查看匹配进展。</p>';
   if(orders.dataset.content!==html){orders.innerHTML=html;orders.dataset.content=html;}
   document.querySelector('#sync').textContent='页面会自动更新拼单状态。';

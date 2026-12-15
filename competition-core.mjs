@@ -2,8 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {seedDemo} from './competition-data.mjs';
 import {availableMerchants} from './board.mjs';
 import {memberAction} from './member-board.mjs';
+import {requestGoods} from './engine.mjs';
 import {availableSlots, findAddonOptimizations, findCrossStoreOptions, listOptions, readableAddons, revalidate} from './optimizer.mjs';
-import {assessOption, editTask, ensureTask, planningVersion, taskPrefs, taskUndoView, updateTask} from './task-planner.mjs';
+import {assessOption, editTask, ensureTask, normalizePickupClocks, pickupDelay, planningVersion, refusalPolicy, taskPrefs, taskUndoView, updateTask} from './task-planner.mjs';
 import {compareOptions, decisionFacts, shortlistOptions} from './decision-comparison.mjs';
 import {normalizeProgressSnapshot} from './decision-progress.mjs';
 import {parseWhatIf, runWhatIf} from './what-if.mjs';
@@ -59,6 +60,7 @@ function prefsFromTask(task) {
   const prefs = {};
   if (c.merchant?.value != null) prefs.merchant = c.merchant.value;
   if (c.product?.value != null) prefs.product = c.product.value;
+  if (c.sugar?.value != null) prefs.sugar = c.sugar.value;
   if (c.quantity?.value != null) prefs.quantity = c.quantity.value;
   if (c.time?.value != null) prefs.time = c.time.value;
   else if (c.deadline?.value != null) prefs.time = c.deadline.value;
@@ -94,6 +96,7 @@ function summarizeRequirements(task) {
   const noStoreChanges = rejections.some(r => r.strategy === 'cross_store');
   const summary = {};
   if (c.product?.value != null) summary.product = c.product.value;
+  if (c.sugar?.value != null) summary.sugar = c.sugar.value;
   if (c.quantity?.value != null) summary.quantity = c.quantity.value;
   if (c.merchant?.value != null) summary.merchant = c.merchant.value;
   if (c.budget?.value != null) summary.budget = c.budget.value;
@@ -190,7 +193,9 @@ function quoteAllowedForSession(state, session, task, option) {
     const verdict = assessOption(task, option, state);
     if (verdict.conflicts.some(c => c.code === 'rejected' || c.code === 'permission')) return false;
     const breaksHard = verdict.changes.some(c => !c.allowed && task.constraints?.[c.field]?.level === 'hard');
-    return !breaksHard;
+    const outsideWindow = verdict.changes.some(c => c.field === 'time' && !c.allowed &&
+      (task.constraints.time?.earliest || task.constraints.time?.latest));
+    return !breaksHard && !outsideWindow;
   }
   return optionAllowed(task, option, state);
 }
@@ -324,7 +329,9 @@ function computePlan(state, task, {record = () => {}} = {}) {
   let proposal = null;
   if (selected.length === 0 && proposals.length > 0) {
     const rankedProposals = compareOptions(proposals, ranking);
-    proposal = sanitizeProposal(rankedProposals[0]);
+    const budgetOnly = proposals.filter(o => !o.underMinimum && o.pay > c.budget?.value &&
+      o.changes.every(change => change.allowed || change.field === 'budget')).sort((a,b) => a.pay - b.pay);
+    proposal = sanitizeProposal(budgetOnly[0] ?? rankedProposals[0]);
   }
 
   const uniqueConflicts = [
@@ -351,7 +358,14 @@ function describe(board, request) {
   const item = shop.items.find(i => i.id === request.item);
   const group = groupFor(board, request.id);
   const partner = board.requests.find(r => r.id !== request.id && group?.ids.includes(r.id));
+  const row = group?.rows.find(r => r.id === request.id);
+  const impact = group?.status === 'complete' && group.receipt ? {
+    ...group.receipt, participants:group.rows.length, groupPay:group.total, groupSavings:group.saving,
+    pay:row.pay, soloPay:row.solo, saving:row.saving,
+    savingsPercent:row.solo > 0 ? Math.round(row.saving * 10000 / row.solo) / 100 : null,
+  } : null;
   return {
+    ...(impact ? {impact} : {}),
     student: request.alias, store: shop.name, product: item.name, quantity: request.qty,
     time: request.earliest, point: shop.point, partner: partner?.alias,
     pay: group?.rows.find(row => row.id === request.id)?.pay ?? null,
@@ -479,7 +493,7 @@ function parseTimeClauses(text) {
       const nextStart = i + 1 < tokens.length ? tokens[i + 1].index : clause.length;
       const prefix = clause.slice(prevEnd, tok.index);
       const suffix = clause.slice(tok.end, nextStart);
-      const deadlinePrefix = /(?:最晚|截止|不(?:能|接受)?晚于|不迟于|no\s+later\s+than|deadline|\bby|not\s+after|\bbefore)\s*$/i.test(prefix);
+      const deadlinePrefix = /(?:最晚|截止|不(?:能|接受)?晚于|不迟于|不能等到|不能超过|no\s+later\s+than|deadline|\bby|not\s+after|\bbefore|(?:cannot|can['’]?t) wait (?:beyond|past))\s*$/i.test(prefix) && !/\bnot\s+before\s*$/i.test(prefix);
       const deadlineSuffix = /^\s*(?:以前|之前|前)/.test(suffix);
       const earliestPrefix = /(?:最早|不(?:能|接受)?早于|no\s+earlier\s+than|earliest|not\s+before|\bafter|\bfrom)\s*$/i.test(prefix);
       const earliestSuffix = /^\s*(?:以后|之后|后)/.test(suffix);
@@ -504,6 +518,8 @@ function parseTimeClauses(text) {
 }
 
 function parseBudget(text) {
+  // Strip duration quantities so "up to 30 minutes" cannot change a spending cap.
+  text = text.replace(/\d+(?:\.\d+)?\s*(?:minutes?\b|mins?\b|hours?\b|分钟|小时)/gi,' ');
   const patterns = [
     /(?:(?:change|set|lower|raise|increase|update)\s+(?:my\s+|the\s+)?budget\s+to|budget(?:\s*(?:is|of|up\s+to|at\s+most|to|<=|≤))?|under|within|at\s+most|maximum|max|up\s+to)\s*[:：]?\s*(?:rm\s*)?(\d+(?:\.\d{1,2})?)(?:\s*(?:rm|ringgit))?(?![\d:])/i,
     /(?:预算(?:上限)?(?:\s*(?:改成|改为|改到|调到|调为|设为|定为|是|为|不超过|最多|<=|≤))?|不超过|最多)\s*[:：]?\s*(?:rm\s*)?(\d+(?:\.\d{1,2})?|[零一二两三四五六七八九十]{1,3})\s*(?:马币|令吉|块|元)?(?![\d:])/i,
@@ -570,6 +586,7 @@ function userSummary(task, zh) {
   else if (c.quantity) parts.push((zh ? '数量 ' : 'Qty ') + c.quantity.value);
   else parts.push(zh ? '查找拼单' : 'Find a group');
   if (c.merchant) parts.push(c.merchant.value);
+  if (c.sugar?.value === 'none') parts.push(zh ? '无糖' : 'Sugar-free');
   if (c.time) parts.push(c.time.value);
   if (c.earliest) parts.push((c.earliest.exclusive ? (zh ? '晚于 ' : 'After ') : (zh ? '最早 ' : 'From ')) + c.earliest.value);
   if (c.deadline) parts.push((c.deadline.exclusive ? (zh ? '早于 ' : 'Before ') : (zh ? '最晚 ' : 'By ')) + c.deadline.value);
@@ -582,6 +599,12 @@ function userSummary(task, zh) {
 function whatIfUserSummary(scenario, zh) {
   if (!scenario) return zh ? '假设试算 · 暂不支持' : 'What if · Unsupported';
   switch (scenario.kind) {
+    case 'no_addons':
+      return zh ? '假设试算 · 不加购' : 'What if · No add-ons';
+    case 'partner_leaves':
+      return zh ? '假设试算 · 伙伴退出' : 'What if · Partner leaves';
+    case 'earlier_pickup':
+      return zh ? '假设试算 · 提前取餐' : 'What if · Earlier pickup';
     case 'set_budget':
       return (zh ? '假设试算 · 预算 ≤ ' : 'What if · Budget ≤ ') + money(scenario.value);
     case 'raise_budget':
@@ -607,7 +630,7 @@ function formatPlanBrief(plan, zh) {
 function formatBestQuote(best, zh) {
   const reason = best.partner ? (zh ? '与 ' + best.partner + ' 拼单' : 'Join ' + best.partner) :
     (zh ? '发起拼单' : 'Start a group');
-  return [reason, best.quantity + ' × ' + best.product, best.store, best.time, money(best.pay),
+  return [reason, best.quantity + ' × ' + best.product, best.store, best.time, best.point, money(best.pay),
     best.saving ? (zh ? '节省 ' : 'save ') + money(best.saving) : null, best.appliedOffer,
     best.underMinimum ? (zh ? '起送金额 ' : 'minimum subtotal ') + money(best.minimum) : null].filter(Boolean).join(' · ');
 }
@@ -669,10 +692,22 @@ function diagnoseNoQuotes(state, task, zh) {
       ? '当前所选取餐时段暂无可用报价，请尝试其他时间。'
       : 'No pickup slot matches that exact time. Try another pickup time.';
   }
+  const proposal = state.sessions[state.student].comparison?.proposal;
+  if (c.budget && proposal && !proposal.underMinimum && proposal.pay > c.budget.value &&
+      proposal.changes.every(change => change.allowed || change.field === 'budget')) {
+    const gap = money(proposal.pay - c.budget.value);
+    const meets = proposal.retained.includes('deadline');
+    return zh
+      ? '没有符合预算 ' + money(c.budget.value) + ' 的方案。' + proposal.time + ' 的报价 ' + money(proposal.pay) +
+        (meets ? ' 符合截止时间，' : '，') + '超出预算 ' + gap + '。保留原要求，未下单。'
+      : 'No match within your ' + money(c.budget.value) + ' budget. The ' + proposal.time + ' quote of ' +
+        money(proposal.pay) + (meets ? ' meets your deadline but' : '') + ' exceeds your budget by ' + gap +
+        '. Requirements kept. No order placed.';
+  }
   if (c.budget) {
     return zh
-      ? `在 ${money(c.budget.value)} 预算内没有符合条件的报价。请尝试提高预算，或更换菜品、取餐时间。`
-      : `No matching quote within your ${money(c.budget.value)} budget. Try raising your budget, or choose another item or pickup time.`;
+      ? '当前条件下未找到预算 ' + money(c.budget.value) + ' 内的方案。已保留原要求。'
+      : 'No matching quote within your ' + money(c.budget.value) + ' budget and other requirements. Requirements kept.';
   }
   return zh
     ? '没有符合条件的报价。试试其他菜品、预算或时间。'
@@ -695,6 +730,8 @@ function runHypothetical(state, session, task, scenario, zh, progress) {
     if (error instanceof RangeError) {
       session.preview = null;
       session.execution = progress.snapshot();
+      if (scenario.kind === 'partner_leaves') return zh ? '当前没有可申请加入的搭档，未修改订单。' :
+        'No joinable partner to remove from this comparison. Orders unchanged.';
       return zh
         ? '请先输入菜品、取餐时间或预算，再进行假设试算。你的正式要求和订单未被修改。'
         : 'Set an item, pickup time, or budget first before running a what-if preview. Your formal requirements and orders are unchanged.';
@@ -723,6 +760,8 @@ function runHypothetical(state, session, task, scenario, zh, progress) {
   };
   progress.record('waiting_for_approval', 'waiting');
   session.execution = progress.snapshot();
+  if (scenario.kind === 'partner_leaves') return (zh ? '仅试算，订单未变。' : 'Simulation only. Orders unchanged. ') +
+    formatPlanBrief(before,zh) + ' → ' + formatPlanBrief(after,zh);
   return zh
     ? `假设试算（未修改正式要求与订单）：原方案 ${formatPlanBrief(before, true)} → 试算方案 ${formatPlanBrief(after, true)}。可点击「应用调整」或「保留原方案」。`
     : `Preview only (requirements and orders unchanged): Original ${formatPlanBrief(before, false)} → Preview ${formatPlanBrief(after, false)}. Choose Apply Changes or Keep Original.`;
@@ -741,7 +780,7 @@ function search(state, session, raw, zh) {
   let task = sessionTask(session);
   const scenario = parseWhatIf(normalizedRaw, {allowTargetBudget: true});
   const isHypothetical = Boolean(scenario) ||
-    /^(?:what\s+if\b|would\b|could\b|suppose\b|假如|假设|如果|要是)/i.test(normalizedRaw) ||
+    /^(?:what\s+(?:would\s+happen\s+)?if\b|would\b|could\b|suppose\b|假如|假设|如果|要是)/i.test(normalizedRaw) ||
     /(?:会不会更便宜|会更便宜吗|能省钱吗)/.test(normalizedRaw);
   if (isHypothetical) {
     progress.record('understanding', 'done');
@@ -751,6 +790,17 @@ function search(state, session, raw, zh) {
   session.preview = null;
   session.replan = null;
   let workText = normalizedRaw;
+  const pendingHost = state.members.demo.requests.find(req => req.owner === state.student &&
+    describe(state.members.demo,req).status === 'confirm');
+  if (pendingHost && /\b(?:approve|approval|confirm|confirmation)\b|同意|批准|确认/i.test(workText)) {
+    const order = describe(state.members.demo,pendingHost);
+    progress.record('understanding','done');
+    progress.record('waiting_for_approval','waiting');
+    session.execution = progress.snapshot();
+    session.history.push({role:'user',text:zh?'核对加入申请':'Review join request'});
+    return [order.partner,order.store,order.product,order.time,order.point,money(order.pay),
+      zh?'等待你点击确认。':'Waiting for your confirmation. Review the request and select Confirm.'].join(' · ');
+  }
   const newTaskRx = /^(?:(?:new\s+task|start\s+over)\b|新任务|重新开始)[\s,，。:：;；\-–—]*/i;
   if (newTaskRx.test(workText)) {
     session.task = ensureTask({prefs: {}});
@@ -802,7 +852,7 @@ function search(state, session, raw, zh) {
     ? null
     : (matchedProducts.find(m => !explicitShop || m.shop.id === explicitShop.id) ?? existingMerchantMatch ?? matchedProducts[0] ?? null);
 
-  const times = parseTimeClauses(workText);
+  const times = parseTimeClauses(normalizePickupClocks(workText,session.prefs.time));
   let stripped = catalogText;
   for (const clk of times.matchedClockStrings) stripped = stripped.replace(clk.toLowerCase(), ' ');
   const budget = parseBudget(stripped);
@@ -838,8 +888,15 @@ function search(state, session, raw, zh) {
     editTask(task, {field: 'merchant', value: explicitShop.name, level: 'unconfirmed'});
   }
 
+  if (/sugar[- ]?free|no sugar|无糖|零糖/i.test(workText)) editTask(task,{field:'sugar',value:'none'});
   if (quantity != null) editTask(task, {field: 'quantity', value: quantity, level: 'hard'});
-  if (budget != null) editTask(task, {field: 'budget', value: budget.value, level: 'hard'});
+  const policy = refusalPolicy(workText);
+  const previousBudget = task.constraints.budget;
+  if (budget && (!previousBudget || policy.explicitCap===budget.value || policy.replaceBudget || (!previousBudget.locked && !policy.lockBudget))) {
+    editTask(task, {field:'budget',value:budget.value,level:'hard',locked:policy.lockBudget});
+  } else if (previousBudget && policy.lockBudget) {
+    editTask(task, {field:'budget',value:previousBudget.value,level:'hard',locked:true});
+  }
 
   if (times.earliest) {
     const prevEarliest = task.constraints.earliest;
@@ -879,10 +936,13 @@ function search(state, session, raw, zh) {
   }
 
   // Apply structured refusals & permissions via canonical keywords only (never pass raw text!).
+  const delay = pickupDelay(workText);
+  if (delay) updateTask(task, 'I can wait another ' + delay + ' minutes.', {}, state);
   const policyTokens = [];
   if (rejectAddons) policyTokens.push('no add-ons');
   else if (allowAddons) policyTokens.push('allow add-ons');
-  if (rejectStore) policyTokens.push('no store switch');
+  if (policy.noDelay) policyTokens.push('no later pickup');
+  if (rejectStore || policy.sameStore) policyTokens.push('no store switch');
   else if (allowStore) policyTokens.push('allow other stores');
   if (rejectSnacks) policyTokens.push('no snacks');
   if (policyTokens.length) {
@@ -890,7 +950,8 @@ function search(state, session, raw, zh) {
     for (const r of task.rejections ?? []) delete r.reason;
   }
 
-  if (/尽快成团|fastest|join quickly/i.test(workText)) editTask(task, {ranking: 'fast'});
+  if (/最早取餐|earliest pickup/i.test(workText)) editTask(task, {ranking:'earliest'});
+  else if (/尽快成团|fastest|join quickly/i.test(workText)) editTask(task, {ranking: 'fast'});
   else if (/优先低价|cheapest|lowest price/i.test(workText)) editTask(task, {ranking: 'price'});
   else if (/尽量不改|preserve|fewest changes/i.test(workText)) editTask(task, {ranking: 'preserve'});
 
@@ -912,15 +973,28 @@ function search(state, session, raw, zh) {
   session.comparison = plan.comparison;
   session.execution = progress.snapshot();
 
-  const best = session.quotes[0];
+  const action = /\b(?:start|create|host) (?:a |this |the )?group\b|发起拼单/i.test(workText) ? 'publish'
+    : /\bjoin\b|申请加入/i.test(workText) ? 'join' : null;
+  const best = session.quotes.find(q => q.type === action) ?? session.quotes[0];
   if (!best) return diagnoseNoQuotes(state, task, zh);
-  return formatBestQuote(best, zh);
+  const join = session.quotes.find(q => q.type === 'join');
+  const comparison = join && join !== best && join.saving > 0
+    ? (zh ? ' 可申请加入 ' + join.time + ' 的拼单，节省 ' :
+      ' Request to join at ' + join.time + ' to save ') + money(join.saving) + '.'
+    : '';
+  const approval = join ? (zh ? ' 需要发起人批准后才能确认。' : ' Host approval is required before confirmation.') : '';
+  const pause = /do not place|don['’]?t place|let me ask|not yet|先不下单|再想想/i.test(workText);
+  const note = pause ? (zh?' 未下单。':' No order placed.') :
+    action === 'publish' && best.type === 'publish'
+      ? (zh?' 独买报价，等待搭档后重新核价。':' Solo quote. Review and select Start to wait for a partner.') : '';
+  return formatBestQuote(best, zh) + comparison + approval + note;
 }
 
 function applyPreview(state, session, body, zh) {
   const task = sessionTask(session);
   const preview = session.preview;
   if (!preview) fail('No active preview to apply.', 409);
+  if (preview.scenario.kind === 'partner_leaves') fail('This simulation cannot remove a partner.',409);
   if (body.id !== undefined && body.id !== preview.id) fail('Preview expired. Run what-if again.', 409);
   if (!isFreshPreview(state, task, preview)) {
     session.preview = null;
@@ -985,7 +1059,7 @@ function keepOriginal(session, body, zh) {
 }
 
 function applyRanking(state, session, body) {
-  if (!['preserve', 'price', 'fast'].includes(body.ranking)) {
+  if (!['preserve', 'price', 'fast', 'earliest'].includes(body.ranking)) {
     fail('Invalid ranking mode.', 400);
   }
   const task = sessionTask(session);
@@ -1030,7 +1104,7 @@ function applySingleEdit(state, nextTask, edit, shops) {
   }
 
   if (edit.ranking !== undefined) {
-    if (!['preserve', 'price', 'fast'].includes(edit.ranking)) fail('Invalid ranking mode.', 400);
+    if (!['preserve', 'price', 'fast', 'earliest'].includes(edit.ranking)) fail('Invalid ranking mode.', 400);
     callEditTask({
       ranking: edit.ranking,
       ...(edit.expectedRevision !== undefined ? {expectedRevision: edit.expectedRevision} : {}),
@@ -1232,6 +1306,14 @@ function changeOrder(state, session, body, zh) {
     }
     if (!group || group.confirmed.includes(active.id)) fail('No pending approval.',409);
     perform({type:'confirm',id:active.id,key:group.key});
+    // Freeze actual delivery and discount amounts. Future catalogue events cannot reprice a receipt.
+    const settled = groupFor(board,active.id);
+    if (settled?.status !== 'complete') fail('Confirmation is still pending.',409);
+    const shop = board.directories.demo.find(s=>s.id===active.merchant);
+    const goods = board.requests.filter(r=>settled.ids.includes(r.id)).flatMap(r=>requestGoods(r,shop));
+    const subtotal = goods.reduce((sum,line)=>sum+line.amount,0);
+    const waived = shop.offers?.some(offer=>offer.type==='fee-waiver' && settled.offerIds.includes(offer.id));
+    settled.receipt = {fee:waived ? 0 : shop.fee, discount:subtotal + shop.fee - settled.total};
     for (const reqId of group.ids ?? []) {
       const req = board.requests.find(r => r.id === reqId);
       if (req && state.sessions[req.owner]) state.sessions[req.owner].lastPlanOption = null;
@@ -1296,6 +1378,16 @@ export function actDemo(state,body) {
     }
     if (!res.ok) {
       fail(res.reason || 'Event failed.', res.error === 'stale_event' ? 409 : 400);
+    }
+    // The generated host also needs a local identity to approve an application.
+    for (const effect of res.event.effects ?? []) {
+      if (effect.kind !== 'new-partner') continue;
+      const req = state.members.demo.requests.find(r=>r.id===effect.requestId);
+      if (!req || !/^demo-partner-\d+$/.test(req.owner)) continue;
+      const previous = state.accounts.find(a=>a.id===req.owner);
+      if (previous) previous.name = req.alias;
+      else state.accounts.push({id:req.owner,name:req.alias,role:'user'});
+      state.sessions[req.owner] = freshSession();
     }
     replanCompetitionWorkspace(state, res.event, {lang: zh ? 'zh' : 'en'});
     state.lastEventNotice = {

@@ -65,6 +65,10 @@ small,.muted,.intro p{color:var(--muted);font-size:14px}
 }
 
 .controls{margin-bottom:18px}
+.agent-settings{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:14px;color:var(--muted)}
+.agent-settings label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+#agent-status[data-status=fallback],#agent-status[data-status=unavailable]{background:#fff1df;border-color:#e7c592;color:#734100}
+#agent-status[data-status=offline],#agent-status[data-status=idle]{background:#f3f5f7;border-color:#d3d9e0;color:#38465b}
 .student{font-size:14px;font-weight:600}
 .student select{min-width:136px;border-color:var(--teal);color:var(--teal)}
 

@@ -70,7 +70,7 @@ export function competitionHandler(file,options={}){
     const request=new Request('http://'+req.headers.host+'/api/competition',{
       method:req.method,headers:req.headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})
     });
-    const response=await competitionAPI(request,store,{maxSpaces});
+    const response=await competitionAPI(request,store,{maxSpaces,step:options.step});
     res.writeHead(response.status,Object.fromEntries(response.headers));
     res.end(await response.text());
   };

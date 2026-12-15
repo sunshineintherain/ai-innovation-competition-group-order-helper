@@ -271,10 +271,10 @@ function officialOptions(provider){
 
 // One step of a Chat Completions tool-calling conversation. The caller executes the returned tool calls
 // against server-side business functions and sends the verified results back in the next step.
-export async function assistantAgentStep(state,messages,tools) {
+export async function assistantAgentStep(state,messages,tools,guest=false) {
   const provider=assistantProvider(state);
   if (!provider) return null;
-  const {choice,error}=await requestCompletion(provider,{messages,tools,tool_choice:'auto',max_tokens:1100,temperature:0.65},20000);
+  const {choice,error}=await requestCompletion(provider,{messages,tools,tool_choice:'auto',max_tokens:guest?220:1100,temperature:guest?0.1:0.65},guest?12000:20000);
   if(error) throw Error(error);
   const message=choice.message;
   const content=typeof message.content==='string' ? message.content : '';

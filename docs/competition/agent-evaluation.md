@@ -1,4 +1,6 @@
-# Campus Agent evaluation
+# Historical local agent evaluation
+
+For the current guest model and hosted evidence, see the [model record](REAL_MODEL_VALIDATION.md).
 
 Base: GitHub `main` at `66a22faefbe0f2a4721c302020dd727a198a8dd3`, plus this local change set. Tests ran on Node 24.24.0, Linux, with Chromium 143 for browser tests. The unmodified baseline passed 91/91.
 

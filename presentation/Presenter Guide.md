@@ -1,39 +1,46 @@
 # Campus Group Order Assistant
 
+Use the [full ten-minute English script](../docs/competition/LIVE_DEMO_SCRIPT.md) and [five-minute Q&A bank](../docs/competition/JUDGES_QA.md). This page is the operator’s cue sheet.
+
 ## Before the room opens
 
-Run `node server.mjs` in the project folder. Open the printed local address. Keep the app in one tab and the seven-slide presentation in another at `/slides.html`. Arrow keys and the Previous / Next buttons navigate the browser deck. The PowerPoint copy is in `presentation/deck`. Both versions work offline. Keep the board in demo mode and use **Demo controls → Reset demo** before each run. The simulated clock reads 1 December 2026, 12:10 MYT.
+- Open the [PowerPoint](deck/Campus%20Group%20Order%20Assistant.pptx) and a private window at the [guest demo](https://campus-group-order-helper.finitejoy64.chatgpt.site/competition). The [browser slides](../public/slides.html) support arrow keys. Keep the student view and deck in separate tabs.
+- Use a fresh visitor session in English. Check Scenario 1, Alex and Emma’s 18:30 Palm Tea request. **Reset Demo** resets the current scenario. **Start New Scenario** rotates menus. A second tab in the same browser profile can share state.
+- Use synthetic details only. Close private tabs, notifications and developer panels before projection. Never display admin configuration, member accounts, API headers or real messages.
+- For a local backup, run `node server.mjs` from the repository and append `/competition` to the printed address. Run `node presentation/compare.mjs` to check the slide 4 numbers. Keep the local server available. The slides work without a network. The guest app needs a server even in rules mode.
+- Rehearse the recovery sequence below. The team leader must attend. The handbook allows a ten-minute presentation and five minutes for questions, all in English.
 
-## Ten-minute live presentation
+## Stage cues
 
-| Time | Show | Say and do |
-| --- | --- | --- |
-| 0:00–0:45 | Slide 1 | “A student finishes class at 12:20 with RM12 in mind for lunch. They can join someone else's order, provided the pickup fits and their own lunch costs less. What should they do?” Introduce the public Atrium counter and the fictional Demo Café. |
-| 0:45–1:35 | Slide 2 | “Aster needs to leave by 12:50. Birch arrives at 12:35. Someone coordinating in chat has to discover those fifteen minutes, read the offer and check each person's share. If Birch runs late, that work starts again.” Point out that more people or a larger discount cannot create extra time. |
-| 1:35–2:15 | Slide 3 | Read Aster's sentence aloud. Explain the information the assistant retains and the student's opportunity to correct it. “I can leave the board after publishing my intention. The next student can trigger the calculation.” |
-| 2:15–3:30 | Slide 4, then the browser board | Reset the demo. Compare each solo price with the group share on the same card. Point to the RM20 eligible threshold, RM4 reduction and RM18 total. “Aster saves RM2.18 and Birch saves RM1.82.” Distinguish the 13:40 merchant cutoff, 10-minute preparation and 12:25 deadline for the selected 12:35 pickup. Click **Confirm for Aster** only. |
-| 3:30–4:25 | Slide 5 briefly, then the board | Edit Birch's request. Set **Earliest pickup (MYT)** to 12:55, leave the latest at 13:00, and **Save changes**. Read the waiting reason. “The prices still qualify. These two people now have no common pickup minute. The earlier proposal and its confirmation have gone.” |
-| 4:25–5:50 | New request | Select the new-request action. Enter “I want the RM10 rice bowl from Demo Café. I can pick it up between 12:30 and 12:45 today.” Select **Read my request**, check the populated fields, choose **Clover**, and **Publish request**. Point to Aster and Clover. Their common pickup interval is 12:30–12:45. Birch stays available for a later partner. |
-| 5:50–6:35 | Group card and activity | Confirm for Aster and Clover. Read RM18 and the Atrium counter in the summary. Refresh. Show the same confirmed summary. Read one real candidate check and one proposal event from the activity log. “This is the end of the agreement recorded by our prototype.” |
-| 6:35–7:45 | Merchant catalog | Open **Merchant catalog**. Select **Load review example**, then **Check terms** if needed. Show the source paths for the missing end time and ambiguous threshold. Select the eligible-item subtotal and enter 1 December 2026, 14:00 MYT. Click **Apply corrections and recheck**, inspect the preview, then **Confirm and activate**. The board recalculates with the reviewed catalog. These values are supplied by the fictional demo rule. A real reviewer would need an authoritative public source. |
-| 7:45–8:55 | Slide 6 | Trace the local English interpreter, catalog lookup, time checks, solo/group quotes and shared state. Explain the RM30 test: two requests worth RM22 wait, a third RM10 bowl arrives, and all three pay RM28 together. “People keep their original choices. The assistant discovers a feasible combination when it exists.” Explain that fixed-value vouchers can target limited items and that the fee is charged per order. |
-| 8:55–10:00 | Slide 7 | Separate the RM4 simulated saving from pilot questions. “We would start with one authorized public menu. A reviewer would own each rule and its expiry. The pilot would measure confirmed groups, actual pickups and differences between quoted and collected totals.” Close with the student's decision: “Can I collect in time, and what will I pay?” |
+| Clock | Screen | Key point or action |
+|---|---|---|
+| 0:00–1:00 | Slide 1 | Alex wants a drink at 18:30 with RM12 available. Emma needs a firm answer. |
+| 1:00–2:00 | Slide 2 | Who rechecks a group-chat promise after a withdrawal? |
+| 2:00–3:00 | Slide 3 | A model can select a read-only planning step. The pricing engine calculates in sen. The host controls approval. |
+| 3:00–3:25 | Slide 4 | Two separate RM9.50 orders cost RM19. The RM13 pair qualifies for free delivery. |
+| 3:25–4:35 | Slide 5, then browser | Type **One Milk Tea at 18:30 under RM12.** Read the last request’s mode. Type **What if I increase my budget to RM15?** Select **Keep Original**. |
+| 4:35–5:45 | Scenario Controls | Select **Partner leaves**, then **New partner arrives**. Watch the quote move from RM6.50 to RM9.50 and back. |
+| 5:45–7:30 | Student switcher | Join at 18:30, reload while pending and switch to the current host. Confirm once. Check Alex’s receipt and an uninvolved role. |
+| 7:30–8:30 | Slide 6 | Separate price arithmetic, deadline eligibility and host approval. Identify the actual test mode. |
+| 8:30–9:30 | Slide 7 | Describe a one-menu pilot. Measure task time, quote accuracy and cost per group. |
+| 9:30–10:00 | Slide 7 | Return to Alex and Emma. Close with the decision they can now make. |
 
-If time is short, show the two flagged catalog terms and proceed to slide 6. Reset the demo between attempts. If the optional model is unavailable, point to the reported parser mode and use the same structured fields.
+## If something changes
 
-## Five-minute Q&A
+- **No model response.** Identify the fallback aloud. Retry once if available, then continue with the rules parser. Use the same menu sentence. Never call a button action proof of inference.
+- **Partner missing.** Reset Scenario 1 and repeat the short request. Use Emma’s original group. A pending request requires switching to the listed host.
+- **No network.** Switch to the prestarted local server. If that also fails, explain slides 4–6 as a worked example. Say that the live run could not finish.
+- **Different amount.** Read the actual offer and time. The older member example used RM8.50 plus RM2 delivery and saved RM2 per pair. Palm Tea in this presentation uses a different menu.
+- **Over time.** Drop the optional questions and protect the host approval step.
 
-**0:00–1:00 · What makes the assistant useful after someone posts?**  
-It retains the item, acceptable window and minimum saving. A new request, changed time, withdrawal or catalog change triggers a fresh board evaluation. The Aster–Clover replacement demonstrates this without a second post from Aster.
+## Five-minute Q&A rehearsal
 
-**1:00–2:00 · How do you avoid overstating the saving?**  
-We compare a shared basket against each person's best eligible solo quote, including fees, product scope and discount caps. The engine works in sen. Shared payments follow original item values, with leftover sen assigned in decreasing order of fractional remainder. Request ID breaks a remainder tie. A test gives Aster a RM3 solo voucher: RM9 solo beats RM9.82 shared, so that combination is declined.
+| Minute | Practice question | Evidence to point to |
+|---|---|---|
+| 1 | Why does the task need an agent? | A withdrawal triggers a new quote without another request. |
+| 2 | Could it make up a price or approve a partner? | Server-side fee calculation, pending request and host action. |
+| 3 | What data reaches the provider? | Filtered menu input and limited synthetic context. The model record distinguishes live calls from fallback. |
+| 4 | How much did users actually save? | RM6 in this fictional basket. Real adoption, savings and time remain unmeasured. |
+| 5 | Who built it and what would a pilot cost? | Refer to the [disclosure](../DISCLOSURE.md) and describe usage-based measurement. |
 
-**2:00–3:00 · Could the first two arrivals block a better third person?**  
-The engine evaluates every subset of requests at the same merchant and pickup point, within a 12-request board. It compares disjoint combinations globally by total saving after enforcing every time window and individual minimum. Earlier pickup breaks a saving tie. A partially confirmed proposal can be replaced. A completed summary records an agreement for its members.
-
-**3:00–4:00 · How do you handle unreliable language or a wrong merchant rule?**  
-Show missing-field questions or the editable form, and identify the active parsing mode. The pricing code uses reviewed fields. The importer points to individual JSON rules and blocks activation while material terms need review. Recheck a corrected rule and revisit the proposed shares. Only enter permitted public merchant material.
-
-**4:00–5:00 · What would a real pilot require?**  
-The team needs a merchant willing to verify rules and a public collection point, someone responsible for menu changes, and a plan for replacements or missed pickups. The local demonstration uses shared controls and fictional aliases. A multi-user deployment needs member-specific authorization and durable operations. The present endpoint is an agreed summary. The team has not measured real demand, campus-wide savings or fulfillment.
+Use [the rubric audit](../docs/competition/HANDBOOK_RUBRIC_AUDIT.md) for the manual comparison and [the deployment record](../docs/competition/DEPLOYMENT_RECORD.md) for the released build. Confirm the release matches the slides before the single permitted submission.

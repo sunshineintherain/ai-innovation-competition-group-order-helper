@@ -9,7 +9,7 @@ const shops = [
     open:'11:00', close:'20:00', cutoff:'19:45', prep:5, fee:300,
     pickupSlots:['13:00','17:30','18:00','18:30','19:00'],
     items:[
-      {id:'milk-tea', name:'Milk Tea', price:650, stock:12, category:'Drinks'},
+      {id:'milk-tea', name:'Milk Tea', price:650, stock:12, category:'Sugar-free drinks'},
       {id:'lemon-tea', name:'Lemon Tea', price:550, stock:8, category:'Drinks'},
       {id:'iced-cocoa', name:'Iced Cocoa', price:750, stock:5, category:'Drinks'},
     ],

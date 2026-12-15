@@ -11,7 +11,7 @@ This is a **local development build** of the existing campus site. The conversat
 
 ## English walkthrough
 
-From a clean checkout run `node --test test/competition-scenario.test.mjs`. On the main site, open the AI assistant from `/demo` and use test accounts; the guided Sites replay already includes the fixture below. The fixture renames the sample shop and product to English; it does not add a merchant to the real directory.
+Run `node --test test/competition-scenario.test.mjs` for the local planner fixture below. This example uses a renamed synthetic shop. For the anonymous Palm Tea scenario at `/competition` or `/demo`, see the [current walkthrough](LIVE_DEMO_SCRIPT.md).
 
 | Step | Student says / does | Assistant or observed result | Actual state change |
 | --- | --- | --- | --- |
@@ -28,6 +28,6 @@ Discussion prompts: “I can wait another ten minutes”; “I don't want this p
 
 ## Local use and Sites
 
-- Full app: run `node server.mjs` with Node 22 or 24. For an isolated test account set `CAMPUS_STATE` to a new file path; use the printed loopback URL and open `/demo`. Do not mix synthetic tests with the normal state file.
-- Local static Sites adaptation: `node scripts/build-sites-demo.mjs` builds `dist/competition-demo`. Serve that directory over local HTTP rather than opening it as a `file://` page. This preserves a runnable, responsive competition replay with relative assets and only synthetic planner evidence. It intentionally has no credentials, login, API, order mutation or external requests.
-- The complete app still requires the included Node backend. The static Sites build is not a live backend port. No Site, version, public URL, deployment or GitHub push was created.
+- Run `node server.mjs` with Node 22 or 24. Set `CAMPUS_STATE` to a fresh test file for isolated member tests. Visit the printed loopback address for member access. Use `/competition` or `/demo` for the synthetic visitor workspace.
+- The historical static replay built by `node scripts/build-sites-demo.mjs` has no model, login or order API. It is separate from the hosted Sites application.
+- The hosted Worker uses D1 and can supply the model adapter to the shared guest API. Refer to [guest mode](demo-mode.md) for current behaviour and [deployment record](DEPLOYMENT_RECORD.md) for the actual public release.

@@ -230,3 +230,14 @@ test('3. 模型把本轮查询次数用完时，用已查到的报价回话而�
   assert.ok(lastReply.text.includes('对话测试茶铺'), '应拿已查到的报价回话：' + lastReply.text);
   assert.ok((lastReply.cards ?? []).length > 0, '应把报价卡一起给出来');
 });
+test('member quote cannot claim completion, even under a misleading model response',async()=>{
+  const h=harnessWithWaitingPeer();
+  const model={step:async messages=>messages.some(m=>m.role==='tool')
+    ?{content:'The group forms right away.',toolCalls:[],model:'mock'}
+    :{content:'',toolCalls:[{id:'s',name:'search_options',arguments:searchArgs}],model:'mock'}};
+  await runNaturalTurn({user:userA,text:'测试奶茶 18:30 How much would I pay?',language:'en',
+    messageId:randomUUID(),promptConfig:resolveChatPrompt(h.state.agent),read:h.read,write:h.write,model});
+  const msg=h.state.assistant[userA.id].history.at(-1).text;
+  assert.match(msg,/host.*approv/i);
+  assert.doesNotMatch(msg,/right away/);
+});

@@ -1,3 +1,4 @@
+import {catalogEnglish} from './public/catalog-language.mjs';
 // Conversational group-order agent with layered guardrails, order optimization tools, and lifecycle hooks.
 // The server owns identity, prices, stock, seats, order state, and deterministic + zero-temp authorization checks.
 import {randomUUID} from 'node:crypto';
@@ -196,7 +197,8 @@ function modelQuote(option) {
   const join = option.type === 'join';
   return {
     ref: option.ref,
-    kind: join ? '加入已有拼单' : '发起新拼单',
+    approval_required:join, confirmed:false,
+    kind: join ? '申请加入已有拼单，等待发起人批准' : '发起新拼单',
     store: option.store,
     product: option.product,
     quantity: option.quantity,
@@ -643,14 +645,15 @@ function localChanges(text, prefs, state) {
     const chineseCatalog = shops.some(shop => shop.items.some(item => /[\u4e00-\u9fa5]/.test(item.name)));
     changes.product = chineseCatalog ? '奶茶' : 'milk tea';
   }
-  const store = shops.find(shop => text.toLowerCase().includes(shop.name.toLowerCase()));
+  const named = name => [name,catalogEnglish(name)].some(n=>n&&text.toLowerCase().includes(n.toLowerCase()));
+  const store = shops.find(shop => named(shop.name));
   if (store) {
     changes.merchant = store.name;
-    const matchedItem = store.items.find(i => text.toLowerCase().includes(i.name.toLowerCase()));
+    const matchedItem = store.items.find(i => named(i.name));
     if (matchedItem) changes.product = matchedItem.name;
   } else {
     for (const shop of shops) {
-      const matchedItem = shop.items.find(i => i.name.length >= 2 && text.toLowerCase().includes(i.name.toLowerCase()));
+      const matchedItem = shop.items.find(i => i.name.length >= 2 && named(i.name));
       if (matchedItem) {
         changes.product = matchedItem.name;
         break;
@@ -1943,6 +1946,7 @@ export async function runNaturalTurn({
         ? 'The user selected English. Write every user-facing reply, question, and instruction in English, even when the input, history, tools, or examples use Chinese. Preserve original names and quoted user words. All safety and order authorization rules still apply.'
         : '用户已选择中文界面。本轮所有面向用户的说明、回复和追问使用中文。保留商品原名和用户原话，并遵守所有安全及订单授权规则。'}] : []),
       ...historyMessages(draft),
+      {role:'system',content:'Mandatory: joinable is only a quote. Joining submits a request for host approval. Only complete is confirmed. Never promise inventory, discounts or delivery. A deadline includes earlier pickups. Report only verified constraint failures.'},
       {role: 'user', content: redactText(text)},
     ];
     let toolCount = 0;
@@ -2199,6 +2203,29 @@ export async function runNaturalTurn({
   else if (resolvedPending?.kind === 'confirm') resolvedPending = null;
   if (turn.wrote?.result.ok) resolvedPending = finalStatus.state === 'needs_my_confirmation' ? resolvedPending : null;
 
+  // Model wording and editable business prompts have no authority over order state.
+  if(status==='ready' && !turn.checkoutNeeded){
+    const task=latestState.assistant[user.id].task;
+    const constraints=task?.constraints??{};
+    const plan=latestState.assistant[user.id].plan;
+    const join=Object.values(turn.known).find(o=>o.type==='join'&&assessOption(task,o,latestState).allowed);
+    const claim=/forms? (?:right away|immediately|instant|as soon)|(?:order|group|request|you).{0,30}(?:confirmed|complete|formed|locked|approved|guaranteed|reserved|placed|secured)|(?:已|马上|直接|立即|立刻|即刻).{0,6}(?:成团|成交|锁定|下单|成单|批准)/i.test([reply.message,reply.followUpQuestion].join(' '));
+    if(turn.wrote?.result.ok)reply={message:writeMessage(turn.wrote.op,turn.wrote.result),show:[]};
+    else if(finalStatus.state!=='complete'&&(claim||join&&english&&/join|pay|price|quote/i.test(text))){
+      const pendingHost=finalStatus.state==='waiting_partner_confirmation';
+      const pendingMe=finalStatus.state==='needs_my_confirmation';
+      const amount=join&&!pendingHost&&!pendingMe?' '+rm(join.pay):'';
+      const message=pendingHost?say('已提交申请，等待发起人批准。要查看详情吗？','Your request is waiting for host approval. Review the details?'):
+        pendingMe?say('等待你核对并确认。要查看申请吗？','Your confirmation is required. Review the request?'):
+        say('尚未成团。加入申请需要发起人批准。要核对报价吗？','The group is not confirmed. The host must approve your request. Would you like to review the'+amount+' quote?');
+      reply={message,show:join?[join.ref]:[],pendingRef:reply.pendingRef};
+    }
+    if(!turn.wrote&&constraints.deadline&&constraints.budget&&plan?.conflicts?.some(c=>c.code==='budget')&&!plan.selected.some(o=>o.matchStatus!=='approval_required')){
+      const d=constraints.deadline, cap=rm(constraints.budget.value);
+      reply={message:say('未找到符合全部要求的选项。预算上限 '+cap+'，取餐时间'+d.value+(d.exclusive?'之前':'或更早')+'。保留原要求继续查找吗？',
+        'No match found within '+cap+' and the other requirements. Pickup '+(d.exclusive?'before ':'at or before ')+d.value+' meets the time limit. Keep these requirements?'),show:[]};
+    }
+  }
   const committed = hooks.beforeReplyCommit({
     language,
     reply,
@@ -2246,7 +2273,7 @@ export async function runNaturalTurn({
     }
     if(pending?.kind==='option' && known[pending.ref] && !assessOption(draft.task,known[pending.ref],next).allowed)pending=null;
 
-    const message = committed.message;
+    const message = english ? catalogEnglish(committed.message) : committed.message;
     const mentioned = Object.values(turn.known)
       .filter(option => {
         if (turn.prefs.time && option.time !== turn.prefs.time && !message.includes(option.time)) return false;

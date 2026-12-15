@@ -1,4 +1,19 @@
-# Campus Group Order Assistant · 校园拼单
+# Campus Group Order Assistant
+
+[Open the English competition demo](https://campus-group-order-helper.finitejoy64.chatgpt.site/competition) in a fresh browser profile. Students can compare the cost of ordering alone with a shared order and check whether a partner can collect on time. Judges can switch between fictional students without registering. Use only synthetic menu details. The demo makes no real purchases, payments or external contact.
+
+## Competition quick start
+
+1. Run `node server.mjs` with Node.js 22 or 24. Open the displayed address followed by `/competition`. The `/demo` alias opens the same visitor space. For separate visitors use independent browser profiles.
+2. As Alex, type **One Milk Tea at 18:30 under RM12.** Compare the solo and shared costs. Try **What if I increase my budget to RM15?** and select **Keep Original**.
+3. Use **Scenario Controls** to remove a partner and inspect the replacement plan. For a fresh approval example reset the first scenario, repeat the first request, ask to join and switch to Emma to confirm. Only a completed simulation records an agreement.
+4. Read the last request’s actual mode. In a configured deployment the server can use the existing model to select a read-only operation and explanation focus. The task planner and pricing engine check feasibility and calculate in sen. The rules parser handles supported requests without inference. Both modes need a running server. The Sites Worker persists guest workspaces separately in D1.
+
+See [guest API and isolation](docs/competition/demo-mode.md), [English slides](public/slides.html), [presenter guide](presentation/Presenter%20Guide.md), [rubric audit](docs/competition/HANDBOOK_RUBRIC_AUDIT.md), [validation](VALIDATION.md) and [tools](DISCLOSURE.md). Run `node presentation/compare.mjs` for the synthetic cost comparison.
+
+## Separate member and operator documentation
+
+The bilingual development notes below describe account-based functions and the original admin board. Their registration, private contact, menu and optional local-model instructions do not apply to the judge link.
 
 ## 本机启动与首位管理员
 

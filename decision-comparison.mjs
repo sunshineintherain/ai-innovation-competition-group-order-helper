@@ -44,6 +44,7 @@ export function compareOptions(rows,ranking='preserve'){
     // A training fixture never displaces a viable live option.
     const mode=Number(a.mode==='demo')-Number(b.mode==='demo');
     return mode||(ranking==='price' ? price(a,b)||score(a)-score(b)||group(a)-group(b)
+      : ranking==='earliest' ? byText(a.time,b.time)||group(a)-group(b)||price(a,b)||score(a)-score(b)
       : ranking==='fast' ? group(a)-group(b)||byText(a.time,b.time)||score(a)-score(b)||price(a,b)
       : score(a)-score(b)||group(a)-group(b)||price(a,b))||byText(a.time,b.time)||byText(a.key,b.key);
   };

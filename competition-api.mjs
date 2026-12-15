@@ -1,3 +1,4 @@
+import {guestChat} from './guest-agent.mjs';
 import {createDemo,actDemo,viewDemo} from './competition-core.mjs';
 
 const ttl=7200;
@@ -104,7 +105,18 @@ export async function competitionAPI(request,store,options={}) {
       idempotentReplay=true;
     }else{
       try{
-        actDemo(state,body);
+        if(body.op==='chat'){
+          if(body.expectedStudent!==undefined&&body.expectedStudent!==state.student)
+            return reply(409,'Student changed. Refresh.',{code:'stale_state'});
+          if(typeof body.text!=='string'||!body.text.trim()||body.text.length>240)
+            return reply(400,'Enter a short menu request.',{code:'invalid_action'});
+          if(/@|https?:|www\.|whats\s*app|phone|e-?mail|address|passport|student\s*id|my name|dorm|room\s*(?:no|\d)|contact me|call me|i live|电话|微信|邮箱|地址|学号|宿舍|我叫|(?:\d[\s.()+-]*){7}/iu.test(body.text.normalize('NFKC')))
+            return reply(400,body.lang==='zh'?'请勿输入个人资料。':'Use only menu items, quantity, time and budget. No personal details.',{code:'privacy'});
+          await guestChat(state,body,id,options);
+        }else{
+          actDemo(state,body);
+          if(body.op!=='switch')for(const session of Object.values(state.sessions))delete session.retryHash;
+        }
       }catch(error){
         if(error?.status===409){
           return reply(409,error.message || 'Workspace state changed. Refresh to review the current student and quote.',{
@@ -124,6 +136,7 @@ export async function competitionAPI(request,store,options={}) {
   }
 
   const view=viewDemo(state);
+  view.agent=state.sessions[state.student].agent??{status:"idle",calls:0};
   const nextExpires=now+ttl*1000;
   const shouldRefreshGet=Boolean(row && !post && typeof row.expires==='number' && row.expires-now < ttl*500);
 

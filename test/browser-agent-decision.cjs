@@ -26,7 +26,7 @@ const server=http.createServer(async(req,res)=>{
   try {
     if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html'});return res.end(html);}
     if(url.pathname==='/qa-mount.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(mount);}
-    if(['/home.css','/assistant-ui.mjs','/order-checkout.mjs'].includes(url.pathname)){
+    if(['/home.css','/catalog-language.mjs','/assistant-ui.mjs','/order-checkout.mjs'].includes(url.pathname)){
       res.writeHead(200,{'Content-Type':url.pathname.endsWith('.css')?'text/css':'text/javascript'});
       return res.end(await readFile(join(__dirname,'../public',url.pathname)));
     }

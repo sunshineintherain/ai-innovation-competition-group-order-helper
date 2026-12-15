@@ -1,3 +1,4 @@
+import {catalogEnglish} from './catalog-language.mjs';
 import {deliveryFields, deliveryLabel, formDelivery} from './order-checkout.mjs';
 
 export function renderContacts(contacts, esc) {
@@ -131,7 +132,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
           <label for="waiting-time">取货时段</label><select id="waiting-time"></select>
           <label for="waiting-category">商品类别</label><select id="waiting-category"></select>
           <label for="waiting-status">等待状态</label><select id="waiting-status"><option value="">全部状态</option>
-            <option value="ready">加入即可成团</option><option value="amount">还差金额</option><option value="people">还差人数</option>
+            <option value="ready">${say("可申请加入，需发起人确认","Available to join · Host approval required")}</option><option value="amount">还差金额</option><option value="people">还差人数</option>
             <option value="approval">待确认方案</option></select>
         </div>
         <ul id="waiting-list" class="waiting-list"></ul>
@@ -171,9 +172,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     const visible = merchants.filter(shop => {
       if (menuScope === 'offers' && !(shop.offers?.length)) return false;
       if (!kw) return true;
-      const inShop = shop.name.toLowerCase().includes(kw) || shop.point?.toLowerCase().includes(kw) ||
+      const inShop = (english && catalogEnglish(shop.name).toLowerCase().includes(kw)) || shop.name.toLowerCase().includes(kw) || shop.point?.toLowerCase().includes(kw) ||
         (shop.offers ?? []).some(o => o.name.toLowerCase().includes(kw));
-      const inItems = (shop.items ?? []).some(i => i.name.toLowerCase().includes(kw) || (i.category ?? '').toLowerCase().includes(kw));
+      const inItems = (shop.items ?? []).some(i => (english && catalogEnglish(i.name).toLowerCase().includes(kw)) || i.name.toLowerCase().includes(kw) || (i.category ?? '').toLowerCase().includes(kw));
       return inShop || inItems;
     });
 
@@ -186,6 +187,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
         `<span class="offer-pill" title="${esc(offerSummary(offer))}">✦ ${esc(offer.name)}</span>`).join('');
       const items = (shop.items ?? []).filter(item => {
         if (!kw) return true;
+        if (english && [shop.name,item.name,item.category].some(name=>catalogEnglish(name).toLowerCase().includes(kw))) return true;
         if (shop.name.toLowerCase().includes(kw) || (shop.offers ?? []).some(o => o.name.toLowerCase().includes(kw))) return true;
         return item.name.toLowerCase().includes(kw) || (item.category ?? '').toLowerCase().includes(kw);
       }).map(item => {
@@ -197,7 +199,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
           </div>
           ${soldOut
             ? '<span class="sold-out-tag">售罄</span>'
-            : `<button type="button" class="btn small ask-item-btn" data-ask-item data-shop="${esc(shop.name)}" data-item="${esc(item.name)}">问搭子</button>`}
+            : `<button type="button" class="btn small ask-item-btn" data-ask-item data-shop="${esc(english?catalogEnglish(shop.name):shop.name)}" data-item="${esc(english?catalogEnglish(item.name):item.name)}">问搭子</button>`}
         </li>`;
       }).join('');
 
@@ -222,7 +224,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
   }
 
   const timeLabel = row => row.earliest === row.latest ? row.earliest : row.earliest + '–' + row.latest;
-  const statusLabels = {ready: '加入即可成团', amount: '还差金额', people: '还差人数', approval: '待确认方案'};
+  const statusLabels = {ready: say('可申请加入（非加入即可成团，需发起人确认）','Available to join · Host approval required'), amount: '还差金额', people: '还差人数', approval: '待确认方案'};
 
   function resolveWaitingMode() {
     const merchants = data.merchants ?? [];
@@ -328,7 +330,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
 
   const knownMoney=value=>Number.isSafeInteger(value)?rm(value):say('未确认','Not available');
   const matchLabels={
-    joinable:['已有可加入订单','Existing group available'],
+    joinable:['已有可加入订单','Available to join · Host approval required'],
     waiting:['需要等待伙伴','Waiting for a partner'],
     approval_required:['需要允许调整条件','Requirement changes need approval'],
     no_match:['未找到兼容伙伴','No compatible partner found'],
@@ -373,7 +375,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     const controls = !card.ref ? '' : card.invalid ? `<small>${say('已失效，请查看最新方案','Expired — review the latest options')}${card.invalidReason ? ' · '+esc(card.invalidReason) : ''}</small>` : interactive && card.matchStatus==='approval_required'
       ? `<button type="button" class="btn small" data-card-op="approve-adjustment" data-ref="${esc(card.ref)}">${say('允许这些调整并重新报价','Allow these changes and requote')}</button>` : interactive
       ? (isPending
-        ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin?say('确认加入','Confirm join'):say('确认发起','Confirm start')}</button><button type="button" class="btn small" data-card-op="hold">${say('先不办','Not now')}</button></div>`
+        ? `<div class="quote-actions"><button type="button" class="btn small solid" data-card-op="${isJoin ? 'join' : 'start'}" data-ref="${esc(card.ref)}">${isJoin?say('确认加入','Send join request'):say('确认发起','Confirm start')}</button><button type="button" class="btn small" data-card-op="hold">${say('先不办','Not now')}</button></div>`
         : `<div class="quote-actions"><button type="button" class="btn small" data-card-op="select" data-ref="${esc(card.ref)}">${say('核对这个','Review this option')}</button></div>`)
       : '';
     const metaParts = [card.time, card.point].filter(Boolean).map(part => esc(part));
@@ -387,7 +389,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       `${comparison && card.decision ? renderDecisionMetrics(card.decision) : ''}` +
       `${tags ? `<div class="quote-tags">${tags}</div>` : ''}` +
       `${(decisionReason(card.decision) ?? card.reason) ? `<p class="quote-reason"><b>${say('推荐理由','Recommendation reason')}:</b> ${esc(decisionReason(card.decision) ?? card.reason)}</p>` : ''}` +
-      `${card.matchStatus && !(comparison && card.decision) ? `<p>${esc(say({joinable:'已有可加入订单',waiting:'需要等待伙伴',approval_required:'需要允许调整条件'}[card.matchStatus],{joinable:'Existing group available',waiting:'Waiting for a partner',approval_required:'Requirement changes need approval'}[card.matchStatus]))}</p>` : ''}` +
+      `${card.matchStatus && !(comparison && card.decision) ? `<p>${esc(say({joinable:'已有可加入订单',waiting:'需要等待伙伴',approval_required:'需要允许调整条件'}[card.matchStatus],{joinable:'Available to join · Host approval required',waiting:'Waiting for a partner',approval_required:'Requirement changes need approval'}[card.matchStatus]))}</p>` : ''}` +
       `${comparison || card.retained?.length ? `<p class="decision-preserved"><b>${say('保留的要求','Requirements preserved')}:</b> ${(card.decision?.requirementsPreserved ?? card.retained ?? []).map(k=>esc(fieldName(k))).join(' · ')||say('无','None')}</p>` : ''}` +
       `${comparison || card.changes?.length ? `<p class="decision-changes"><b>${say('所需调整','Changes required')}:</b> ${(card.decision?.changesRequired ?? card.changes ?? []).map(c=>esc(fieldName(c.field))+': '+esc(formatValue(c.field,c.from))+' → '+esc(formatValue(c.field,c.to))+(c.allowed?say('（已允许）',' (allowed)'):say('（待批准）',' (approval needed)'))).join(' · ')||say('无需调整','None')}</p>` : ''}` +
       controls +
@@ -606,7 +608,7 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
       ? `<span>${say('本轮模型降级，已切换到离线查询。','The model is temporarily unavailable. Offline results are shown.')}</span><button type="button" class="btn small" data-natural-retry>重试 AI 回复</button>`
       : (status === 'offline' || !data.agentName)
       ? `<span>${say('离线模式 · 实时目录查询，可通过报价卡按钮核对办理','Offline mode · Search the live catalog and review options on the quote cards')}</span>`
-      : `<span>${say(`AI 拼单搭子在线（${esc(data.agentName)}）· 实时比价与凑单优化`,`AI assistant online (${esc(data.agentName)}) · Compare prices and group deals`)}</span>`;
+      : `<span>${say(`AI 拼单搭子在线（${esc(data.agentName)}）· 实时比价与凑单优化`,`AI assistant (${status === 'ready' ? 'last request online' : 'configured'}) (${esc(data.agentName)}) · Compare prices and group deals`)}</span>`;
     if (model.dataset.content !== modelHtml) {
       model.innerHTML = modelHtml;
       model.dataset.content = modelHtml;
@@ -790,8 +792,9 @@ export function mountAssistant(main, {api, esc, rm, data, isCurrent, handoffMult
     checkoutDialog.innerHTML = `<h2 id="checkout-title">下单前确认</h2>
       <form class="subform" id="checkout-form">
         <p><strong>${esc(terms.store)}</strong> · ${esc(terms.product)} × ${esc(terms.quantity)}
-          ${terms.pay != null ? ` · ${op==='start'?'单人上限':'本单应付'} ${rm(terms.pay)}` : ''}</p>
+          ${terms.pay != null ? ` · ${op==='start'?say('单人上限','Solo limit'):say('本单应付','Your share')} ${rm(terms.pay)}` : ''}</p>
         <p><strong>${deliveryLabel(terms)}</strong></p>
+        ${op==='join'?'<p>'+say('申请须由发起人确认后才能成单。','The host must approve your request before the group is confirmed.')+'</p>':''}
         <label>取餐时间（马来西亚时间）<select name="time" required autofocus>
           <option value="">请选择时间</option>
           ${times.map(time=>`<option value="${esc(time)}">${esc(time)}${time===terms.time?'（当前方案）':''}</option>`).join('')}

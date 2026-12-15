@@ -1,4 +1,16 @@
-# 验收记录
+# Competition validation
+
+See the [current acceptance report](docs/competition/FINAL_ACCEPTANCE_REPORT.md), [live model record](docs/competition/REAL_MODEL_VALIDATION.md) and [deployment record](docs/competition/DEPLOYMENT_RECORD.md). The records below this section are historical tests of other entry points.
+
+## Reproducible guest comparison
+
+Run `node presentation/compare.mjs` in the main repository. In a local rules-based run with the Palm Tea menu, the exact 18:30 pair count changed from one to zero and back to one as a partner left and a replacement arrived. Alex’s quote moved from 650 to 950 to 650 sen. All three matched the independent fee-waiver formula. The script checked for zero Alex orders after each event. No hosted inference or student timing is measured here.
+
+The earlier hosted member test used a different drink at RM8.50 with RM2 delivery. Two solo orders cost RM21. Sharing one fee costs RM19 and saves RM2, or 9.52% of RM21. Do not mix this example with the competition slide’s RM6 saving.
+
+The [rubric audit](docs/competition/HANDBOOK_RUBRIC_AUDIT.md) lists the matched comparison protocol, tests and limitations. For a rehearsal use the [ten-minute script](docs/competition/LIVE_DEMO_SCRIPT.md).
+
+## Historical member and board checks
 
 ## 双标签页、对话拼单及成单联系人
 

@@ -278,9 +278,9 @@ function startSession(req, account) {
   return {user,token};
 }
 const types = {'.html':'text/html','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp'};
-const judge=competitionHandler(store+'.competition');
+const judge=competitionHandler(store+'.competition',{step:(messages,tools)=>assistantAgentStep(state.agent,messages,tools,true)});
 const staticFiles = new Map([['/','public/home.html'],['/admin-demo','public/index.html'],['/demo','public/competition.html'],['/competition','public/competition.html']]);
-for (const name of ['competition.css','competition.mjs','app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp','demo-console.mjs'])
+for (const name of ['catalog-language.mjs','competition.css','competition.mjs','app.mjs','language.mjs','style.css','import.mjs','slides.html','home.css','home.mjs','home-language.mjs','assistant-ui.mjs','admin.mjs','session.mjs','order-checkout.mjs','multi-ui.mjs','multi-intake.mjs','pigeon-dance.webp','demo-console.mjs'])
   staticFiles.set('/'+name,'public/'+name);
 for (const name of ['demo','needs-review']) staticFiles.set('/fixtures/'+name+'.json','fixtures/'+name+'.json');
 
